@@ -235,6 +235,42 @@ test('streaming requests finish on a terminal event without waiting for HTTP EOF
     assert.equal(cancelled, 1);
 });
 
+test('first director pass keeps reading after finish_reason until DONE or EOF', async (t) => {
+    for (const ending of ['done', 'eof']) {
+        await t.test(ending, async () => {
+            let releaseEnding;
+            const pendingEnding = new Promise((resolve) => { releaseEnding = resolve; });
+            let reads = 0;
+            let cancelled = 0;
+            const response = createStreamingResponse([], { onCancel: () => { cancelled += 1; } });
+            const getReader = response.body.getReader;
+            response.body.getReader = () => ({
+                ...getReader(),
+                async read() {
+                    if (++reads === 1) {
+                        return { done: false, value: new TextEncoder().encode(
+                            'data: {"choices":[{"delta":{"content":"账本"},"finish_reason":"stop"}]}\n\n',
+                        ) };
+                    }
+                    return pendingEnding;
+                },
+            });
+            const { client } = createClient(async () => response);
+            const result = client.generateWithCustom({ ...openCodeConfig, stream: true },
+                [{ role: 'user', content: '核验账本' }], { waitForStreamEnd: true });
+            await new Promise(setImmediate);
+            assert.equal(reads, 2);
+            assert.equal(cancelled, 0);
+            releaseEnding(ending === 'done'
+                ? { done: false, value: new TextEncoder().encode('data: [DONE]\n\n') }
+                : { done: true });
+            const completed = await result;
+            assert.equal(completed.text, '账本');
+            assert.equal(completed.streamTermination, ending === 'done' ? 'done' : 'stop');
+        });
+    }
+});
+
 test('OpenCode Go proxy requests carry a stable opaque session header per chat', async () => {
     const requests = [];
     const { client, setSessionId } = createClient(async (url, init) => {

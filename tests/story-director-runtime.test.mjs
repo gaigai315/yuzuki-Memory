@@ -1809,8 +1809,14 @@ test('a non-stream custom API route receives the ledger pass followed by the car
 });
 
 test('a stream custom API route uses the streaming generator for both director passes', async () => {
-    const { memory, requests, getState } = createSandbox();
+    const { sandbox, memory, requests, getState } = createSandbox();
     const preset = { id: 'director-stream-api', model: 'director-model', stream: true };
+    let finishFirstPass;
+    let finishDelay;
+    sandbox.setTimeout = (callback, delay) => {
+        assert.equal(delay, 3000);
+        finishDelay = callback;
+    };
     memory.TaskRunner.createLlmRequestSnapshot = () => ({ mode: 'custom', preset });
     memory.LlmClient.requestAgentWithTavern = () => { throw new Error('wrong API route'); };
     memory.LlmClient.requestAgentWithCustom = () => { throw new Error('wrong non-stream transport'); };
@@ -1818,11 +1824,21 @@ test('a stream custom API route uses the streaming generator for both director p
         assert.equal(config, preset);
         assert.equal(options.stream, true);
         assert.equal(options.yzmMemoryTask, true);
+        assert.equal(options.waitForStreamEnd, !isReview(messages));
         requests.push(structuredClone(messages));
-        return isReview(messages) ? createCardResponse() : createRoleLedgerResponse();
+        if (isReview(messages)) return createCardResponse();
+        return new Promise((resolve) => { finishFirstPass = resolve; });
     };
 
-    assert.equal((await memory.StoryDirectorRuntime.replanLatest()).success, true);
+    const result = memory.StoryDirectorRuntime.replanLatest();
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 1);
+    assert.equal(finishDelay, undefined);
+    finishFirstPass(createRoleLedgerResponse());
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 1);
+    finishDelay();
+    assert.equal((await result).success, true);
     assert.equal(requests.length, 2);
     assert.match(requests[0].at(-1).content, /Role: 剧情角色账本维护专家/);
     assert.ok(requests[1].at(-1).content.includes(`${taskBoundary}\n\nDEFAULT_STORY_DIRECTOR_PROMPT`));

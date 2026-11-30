@@ -1227,7 +1227,7 @@
                 parseError: state.parseErrors[0] || '',
             };
         };
-        const isComplete = () => state.sawDone || state.sawTerminalEvent;
+        const isComplete = (waitForStreamEnd) => state.sawDone || (!waitForStreamEnd && state.sawTerminalEvent);
         return { accept, result, isComplete };
     }
 
@@ -1295,10 +1295,10 @@
         });
     }
 
-    async function parseGenerateResponse(response, stream = false) {
+    async function parseGenerateResponse(response, stream = false, { waitForStreamEnd = false } = {}) {
         if (response.body && stream) {
             try {
-                return await readStream(response.body);
+                return await readStream(response.body, waitForStreamEnd);
             } catch (error) {
                 throw new Error(formatResponseParseError(error, response));
             }
@@ -1312,7 +1312,7 @@
         }
     }
 
-    async function readStream(body) {
+    async function readStream(body, waitForStreamEnd) {
         const reader = body.getReader();
         const decoder = new TextDecoder('utf-8');
         const collector = createStreamCollector();
@@ -1326,7 +1326,7 @@
                     break;
                 }
                 parser.feed(value ? decoder.decode(value, { stream: true }) : '', false);
-                if (collector.isComplete()) {
+                if (collector.isComplete(waitForStreamEnd)) {
                     try {
                         await reader.cancel?.('stream terminal event received');
                     } catch (_error) {
@@ -1452,7 +1452,7 @@
 
         try {
             const contentType = response.headers.get('content-type') || '';
-            const result = await parseGenerateResponse(response, requestPayload.stream === true || contentType.includes('text/event-stream'));
+            const result = await parseGenerateResponse(response, requestPayload.stream === true || contentType.includes('text/event-stream'), options);
             return { ...result };
         } catch (error) {
             return {
@@ -1716,7 +1716,7 @@
         }
 
         try {
-            const result = await parseGenerateResponse(response, stream === true || contentType.includes('text/event-stream'));
+            const result = await parseGenerateResponse(response, stream === true || contentType.includes('text/event-stream'), options);
             return { ...result };
         } catch (error) {
             if (stream && options.forceNonStream !== true && !options.signal?.aborted) {
