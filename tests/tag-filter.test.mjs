@@ -190,7 +190,8 @@ test('every plugin task sends instructions after source material for all model r
                     }
                     const requestText = messages.map((message) => message.content).join('\n');
                     if (['runTrace', 'runSummary', 'runCharacterGrowthTasks'].includes(method)) {
-                        assert.doesNotMatch(requestText, /FILTERED_OPEN_SUFFIX|FILTERED_CLOSING_PREFIX|FILTERED_PAIRED|FILTERED_MEMORY/, label);
+                        assert.doesNotMatch(requestText, /FILTERED_CLOSING_PREFIX|FILTERED_PAIRED|FILTERED_MEMORY/, label);
+                        assert.match(requestText, /FILTERED_OPEN_SUFFIX/, label);
                     }
                     assert.deepEqual(captures.at(-1), messages, 'probe must show exactly the prepared request');
                     if (method === 'runCharacterGrowthTasks') {
@@ -244,11 +245,15 @@ test('blacklist removes paired and closing-only thinking blocks', () => {
     );
 });
 
-test('blacklist removes opening-only hidden suffixes without changing plain text', () => {
-    const preset = { blacklist: ['think'], whitelist: [] };
+test('blacklist skips an unclosed draft at the beginning and still removes paired memory', () => {
+    const preset = { blacklist: ['Memory', 'draft_notes'], whitelist: [] };
 
-    assert.equal(filterContentByTags('剧情正文\n<think>未闭合的内部推理', preset), '剧情正文');
-    assert.equal(filterContentByTags('没有标签的剧情正文', preset), '没有标签的剧情正文');
+    const story = '<draft_notes>\n<details>剧情正文</details>';
+    assert.equal(filterContentByTags(`${story}\n<Memory>后台记录</Memory>`, preset), story);
+    assert.equal(filterContentByTags('草稿尾部</draft_notes>\n剧情正文', preset), '剧情正文');
+    assert.equal(filterContentByTags('剧情正文\n<draft_notes>未闭合草稿', preset), '剧情正文\n<draft_notes>未闭合草稿');
+    assert.equal(filterContentByTags('<draft_notes>剧情正文<draft_notes>隐藏段</draft_notes>', preset), '<draft_notes>剧情正文');
+    assert.equal(filterContentByTags('<draft_notes>外层<draft_notes>内层</draft_notes>尾部</draft_notes>正文', preset), '正文');
 });
 
 test('closing-only bracket tags remove the hidden prefix', () => {

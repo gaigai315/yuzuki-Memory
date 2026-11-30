@@ -35,6 +35,7 @@
 
 【系统过滤机制说明】
 - 黑名单 (blacklist)：列出的标签及其内部内容会被删除，保留剩下的所有内容（包括裸文本和其他未列出的标签）。
+- 黑名单跳过孤立的起始标签。孤立的结束标签仍作为待删除前缀的结束边界。
 - 白名单 (whitelist)：仅提取并保留列出的标签内部的内容，其他所有内容（包括裸文本和其他标签）都会被删除。
 
 【核心决策逻辑】
@@ -404,6 +405,29 @@
             || new RegExp(boundaries.closing, 'i').test(text);
     }
 
+    function removePairedTagBlocks(content, boundaries) {
+        const pattern = new RegExp(`(${boundaries.opening})|${boundaries.closing}`, 'gi');
+        const openings = [];
+        const ranges = [];
+        for (const match of content.matchAll(pattern)) {
+            if (match[1] !== undefined) {
+                openings.push(match.index);
+            } else if (openings.length) {
+                const start = openings.pop();
+                while (ranges.length && ranges.at(-1).start > start) ranges.pop();
+                ranges.push({ start, end: match.index + match[0].length });
+            }
+        }
+        let cursor = 0;
+        const kept = [];
+        for (const { start, end } of ranges) {
+            kept.push(content.slice(cursor, start));
+            cursor = end;
+        }
+        kept.push(content.slice(cursor));
+        return kept.join('');
+    }
+
     function filterContentByTags(content, preset = getActiveTagPreset()) {
         if (!content || !preset) return String(content || '');
         let result = String(content || '');
@@ -415,16 +439,7 @@
         normalizeTagList(preset.blacklist).forEach((tag) => {
             const boundaries = createTagBoundaryPatterns(tag);
             if (!boundaries) return;
-            const paired = new RegExp(`${boundaries.opening}[\\s\\S]*?${boundaries.closing}`, 'gi');
-            let previous = '';
-            let guard = 0;
-            while (previous !== result && guard < 50) {
-                previous = result;
-                result = result.replace(paired, '');
-                guard += 1;
-            }
-
-            // A lone closing tag terminates a hidden prefix; a lone opening tag starts a hidden suffix.
+            result = removePairedTagBlocks(result, boundaries);
             const closingPrefix = result.match(new RegExp(`^[\\s\\S]*?${boundaries.closing}`, 'i'));
             if (closingPrefix) {
                 const containsProtectedOpening = protectedOpenings.some((opening) => opening.test(closingPrefix[0]));
@@ -432,7 +447,6 @@
                     ? result.replace(new RegExp(boundaries.closing, 'i'), '')
                     : result.slice(closingPrefix[0].length);
             }
-            result = result.replace(new RegExp(`${boundaries.opening}[\\s\\S]*$`, 'i'), '');
         });
 
         if (whitelist.length) {

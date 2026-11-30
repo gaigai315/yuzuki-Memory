@@ -10961,7 +10961,7 @@
         tavernTestActions.dataset.yzmLlmTavernOnly = 'true';
 
         modeCard.appendChild(tavernTestActions);
-        panel.append(modeCard, presetCard, taskRouteCard, connectionCard);
+        panel.append(modeCard, taskRouteCard, presetCard, connectionCard);
         syncLlmApiModeVisibility(panel, mode);
         return panel;
     }
@@ -13988,7 +13988,7 @@
             ),
             createSection(
                 '黑名单（删除）',
-                '黑名单会删除所列标签及标签内内容，保留标签外的裸文本。正文没有统一外层标签时，优先使用黑名单。',
+                '黑名单会删除所列标签及标签内内容，保留标签外的裸文本。孤立的起始标签会跳过，只有结束标签时仍会删除它前面的内容。正文没有统一外层标签时，优先使用黑名单。',
                 [
                     ['原回复', '<thinking>内部推理</thinking>剧情正文<Memory>填表内容</Memory>'],
                     ['黑名单', 'thinking, Memory'],
