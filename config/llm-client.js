@@ -1773,10 +1773,16 @@
         return payload;
     }
 
+    function shouldStopGenerationFallback(result) {
+        const status = Number(result?.status);
+        return result?.aborted === true || status === 429 || status >= 500;
+    }
+
     async function tryProxyGeminiGenerate(config, messages, targetUrl, stream, options = {}) {
         const payload = resolveProxyGeminiPayload(config, messages, targetUrl, stream);
         const result = await postTavernGenerate(payload, options);
         if (result?.success) return { ...result, config, fallback: 'proxy-gemini-makersuite' };
+        if (shouldStopGenerationFallback(result)) return result;
         if (stream && !options.signal?.aborted) {
             const retryResult = await postTavernGenerate(resolveProxyGeminiPayload(config, messages, targetUrl, false), options);
             if (retryResult?.success) return { ...retryResult, config, fallback: 'proxy-gemini-makersuite-non-stream' };
@@ -1793,6 +1799,7 @@
         const wantsStream = options.stream ?? config.stream;
         const cleanUrlResult = await tryProxyGeminiGenerate(config, messages, baseUrl, wantsStream, options);
         if (cleanUrlResult?.success) return cleanUrlResult;
+        if (shouldStopGenerationFallback(cleanUrlResult)) return cleanUrlResult;
 
         const v1Url = `${baseUrl}/v1`;
         const v1Result = await tryProxyGeminiGenerate(config, messages, v1Url, wantsStream, options);
@@ -1830,6 +1837,7 @@
         if (!Object.keys(config.extraBody || {}).length && shouldUseProxyGeminiCompat(config)) {
             const proxyGeminiResult = await generateWithProxyGeminiCompat(config, cleanMessages, options);
             if (proxyGeminiResult?.success) return proxyGeminiResult;
+            if (shouldStopGenerationFallback(proxyGeminiResult)) return { ...proxyGeminiResult, config };
             lastFailure = proxyGeminiResult;
             failedAttempts.push({ label: 'Gemini 反代兼容', result: proxyGeminiResult, fallback: 'Gemini 反代兼容请求失败' });
             skipCustomProxy = true;
@@ -1839,6 +1847,7 @@
             const payload = resolveCustomProxyPayload(config, cleanMessages, options);
             const result = await postTavernGenerate(payload, options);
             if (result?.success) return { ...result, config };
+            if (shouldStopGenerationFallback(result)) return { ...result, config };
             lastFailure = result;
             failedAttempts.push({ label: '后端代理', result, fallback: '后端代理请求失败' });
         }
@@ -1863,6 +1872,12 @@
                 ? resolveCustomProxyPayload(retryConfig, cleanMessages, options)
                 : retryPayload, options);
             if (retryResult?.success) return { ...retryResult, config: retryConfig, fallback: 'openai' };
+            if (shouldStopGenerationFallback(retryResult)) {
+                return finalizeFailedAttempt(retryResult, [
+                    ...failedAttempts,
+                    { label: '降级 OpenAI 协议', result: retryResult },
+                ], { config: retryConfig });
+            }
             lastFailure = retryResult;
             failedAttempts.push({ label: '降级 OpenAI 协议', result: retryResult });
         }
