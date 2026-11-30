@@ -369,6 +369,8 @@ function createSandbox(options = {}) {
         Promise,
         Set,
         structuredClone,
+        setTimeout(callback) { queueMicrotask(callback); },
+        clearTimeout() {},
         SillyTavern: { getContext: () => context },
         window: {
             YuzukiMemory: memory,

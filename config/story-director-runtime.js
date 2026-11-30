@@ -71,6 +71,7 @@
 
 没有名册变更时，<角色账本更新>保持为空。没有新的Assistant正文需要记录时只输出“发生: 否”。`;
     const RUN_DELAY_MS = 1800;
+    const BETWEEN_PASSES_DELAY_MS = 3000;
     const AUTO_PLAN_INTERVAL_KEY = 'yzm_memory_global_story_director_auto_plan_interval';
     const MESSAGE_MUTATION_SETTLE_MS = 250;
     const RUN_STATE_EVENT = 'yzm-story-director-run-state';
@@ -2273,6 +2274,14 @@
                 ...(context.assistantReviews ? { assistantReviews: [] } : {}),
             };
             const planningMessages = buildDirectorMessages(promptEntry.prompt, planningContext);
+            let betweenPassesTimer;
+            try {
+                await waitForDirectorWork(() => new Promise((resolve) => {
+                    betweenPassesTimer = setTimeout(resolve, BETWEEN_PASSES_DELAY_MS);
+                }), controller.signal);
+            } finally {
+                clearTimeout(betweenPassesTimer);
+            }
             const planningResult = await requestPass(planningMessages, 2);
             let card;
             try {
