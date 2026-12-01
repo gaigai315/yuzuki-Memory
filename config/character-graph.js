@@ -7,6 +7,27 @@
     const YuzukiMemory = window.YuzukiMemory = window.YuzukiMemory || {};
     const CHARACTER_TABLE_ID = 'character_profile';
     const DEFAULT_MAX_NODES = 30;
+    const RELATIONSHIP_CATEGORY_PRIORITY = ['family', 'intimate', 'hostile', 'social', 'other'];
+    const RELATIONSHIP_PATTERNS = {
+        family: [
+            /父母|双亲|父亲|母亲|父子|父女|母子|母女|爸|妈|爹|娘|(?:生|养|继|义|干)父|(?:生|养|继|义|干)母|异母|异父/,
+            /子女|儿子|女儿|孩子|独子|独女|独生子|独生女|长子|长女|次子|次女|幼子|幼女|(?:养|继|义|干|嫡|庶|嗣)子|(?:养|继|义|干|嫡|庶|嗣)女/,
+            /兄弟|兄妹|姐弟|姐妹|哥哥|姐姐|弟弟|妹妹|兄长|长兄|长姐|胞兄|胞弟|胞姐|胞妹|堂兄|堂弟|堂姐|堂妹|表兄|表弟|表姐|表妹|义兄|义弟|义姐|义妹/,
+            /祖父|祖母|祖辈|祖孙|祖宗|先祖|祖先|曾祖|高祖|爷爷|奶奶|外公|外婆|姥爷|姥姥|孙子|孙女|孙儿|长孙|曾孙|玄孙|外孙|孙媳|孙婿/,
+            /叔|伯|姑|姨|舅|侄|甥|岳父|岳母|公公|婆婆|公婆|翁婿|婆媳|妯娌|连襟|儿媳|女婿|嫂|姐夫|妹夫|弟媳|弟妇/,
+            /亲属|亲戚|家人|家属|家族|家庭|亲家|亲子|血亲|血缘|姻亲|宗亲|族人|长辈|晚辈|后辈|后代|子孙|嫡亲|至亲|远亲|近亲/,
+            /(?:^|[^\p{L}])(?:父|母|兄|弟|姐|妹|子|女|孙)(?=$|[^\p{L}])/u,
+        ],
+        intimate: [
+            /恋|爱情|爱人|爱侣|挚爱|所爱|心上人|意中人|心仪|婚|丈夫|夫君|夫婿|夫妻|夫妇|夫人|前夫|亡夫|妻|老公|老婆|媳妇|配偶|情侣|伴侣|情人|情夫|情妇|姘头|暧昧|亲密|前任|旧情|相好|处对象|交往对象|相亲对象|红颜知己|蓝颜知己/,
+        ],
+        hostile: [/(敌|仇|宿敌|竞争|对手|冲突|敌对|嫌疑|警惕)/],
+        social: [
+            /同事|同僚|同仁|同行|同学|同窗|同门|朋友|好友|挚友|友人|故交|旧友|发小|闺蜜|知己|上司|上级|下属|下级|部下|部属|领导|高层|主管|直属|老板|老总|总裁|经理|董事|合伙人/,
+            /老师|教师|学生|师生|师父|师傅|师母|师祖|师兄|师弟|师姐|师妹|师徒|徒弟|徒孙|弟子|门生|恩师|导师|学长|学姐|学弟|学妹|夫子|大夫/,
+            /合作|伙伴|盟友|同盟|战友|队友|搭档|邻居|邻里|校友|秘书|助理|助手|雇主|雇员|雇佣|雇工|员工|职员|僚属|同袍|亲信|心腹|客户|顾客|顾问|代理人|经纪人|委托人/,
+        ],
+    };
 
     function cleanColumnName(value) {
         return String(value || '').trim().replace(/^[#*]+/, '').trim();
@@ -79,12 +100,16 @@
     }
 
     function classifyRelationship(relation = '') {
-        const value = String(relation || '');
-        if (/(父|母|兄|弟|姐|妹|祖|孙|叔|伯|姑|姨|舅|侄|甥|亲属|亲戚|家人|家族|养父|养母|继父|继母|异母|异父)/.test(value)) return 'family';
-        if (/(恋|爱|婚|夫|妻|情侣|伴侣|未婚|情人|暗恋|亲密|前任)/.test(value)) return 'intimate';
-        if (/(敌|仇|宿敌|竞争|对手|冲突|敌对|嫌疑|警惕)/.test(value)) return 'hostile';
-        if (/(同事|同学|朋友|好友|上司|下属|老师|学生|师父|徒弟|合作|盟友|搭档|邻居|校友|秘书|助理|雇主|雇员)/.test(value)) return 'social';
-        return 'other';
+        const value = String(relation || '').normalize('NFKC').trim();
+        // Mentorship titles contain kinship characters but do not imply family ties.
+        const familyValue = value.replace(/师兄弟|师姐妹|师兄妹|师姐弟|师父|师母|师祖|师兄|师弟|师姐|师妹|徒弟|徒孙|弟子/g, '');
+        return RELATIONSHIP_CATEGORY_PRIORITY.find((category) => (
+            RELATIONSHIP_PATTERNS[category]?.some((pattern) => pattern.test(category === 'family' ? familyValue : value))
+        )) || 'other';
+    }
+
+    function getRelationshipCategory(categories) {
+        return RELATIONSHIP_CATEGORY_PRIORITY.find((category) => categories.includes(category)) || 'other';
     }
 
     function createCharacterEntries(state) {
@@ -178,7 +203,7 @@
         });
         return Array.from(merged.values()).map((edge) => ({
             ...edge,
-            category: edge.categories[0] || 'other',
+            category: getRelationshipCategory(edge.categories),
             label: edge.relations.join(' / ') || '关系',
             emotionLabel: edge.emotions.join(' / '),
         }));
@@ -197,10 +222,12 @@
                     characterId: counterpart?.id || '',
                     characterName: counterpart?.displayName || '',
                     category: link.category,
+                    categories: [],
                     relations: [],
                     emotions: [],
                     directions: [],
                 };
+                if (!item.categories.includes(link.category)) item.categories.push(link.category);
                 if (link.relation && !item.relations.includes(link.relation)) item.relations.push(link.relation);
                 if (link.emotion && !item.emotions.includes(link.emotion)) item.emotions.push(link.emotion);
                 const direction = outgoing ? 'outgoing' : 'incoming';
@@ -209,6 +236,7 @@
             });
         const relationships = Array.from(relationshipMap.values()).map((item) => ({
             ...item,
+            category: getRelationshipCategory(item.categories),
             relation: item.relations.join(' / '),
             emotion: item.emotions.join(' / '),
             direction: item.directions.length > 1 ? 'both' : item.directions[0],

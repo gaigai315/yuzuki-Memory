@@ -14450,6 +14450,10 @@
 
     function renderCharacterFieldValue(valueNode, label, text = '') {
         const normalized = String(text || '').trim();
+        if (cleanColumnName(label) === '周围角色' && normalized) {
+            renderSurroundingCharacterTags(valueNode, normalized);
+            return;
+        }
         if (!isCharacterGenderColumn(label) || !['男', '女'].includes(normalized)) {
             valueNode.textContent = text;
             return;
@@ -14459,6 +14463,64 @@
         const genderClassName = normalized === '男' ? 'yzm-character-gender-male' : 'yzm-character-gender-female';
         valueNode.classList.add(genderClassName);
         valueNode.textContent = normalized;
+    }
+
+    function renderSurroundingCharacterTags(valueNode, text) {
+        const table = getTables().find((entry) => entry.id === 'character_profile');
+        const records = table ? getRecords(table.id) : [];
+        const primary = getPrimaryColumn(table);
+        const names = String(text).split(/[,，、;；\r\n]+/).map((name) => name.trim()).filter(Boolean);
+        valueNode.classList.add('yzm-character-nearby-tags');
+        names.forEach((name) => {
+            const record = YuzukiMemory.CharacterNameMatcher?.findMatchingRecord?.(records, primary, name)
+                || records.find((entry) => getRecordValue(entry, primary).trim() === name);
+            const tag = document.createElement(record ? 'button' : 'span');
+            tag.className = 'yzm-character-nearby-tag';
+            tag.textContent = name;
+            if (record) {
+                tag.type = 'button';
+                tag.dataset.yzmNearbyRecordId = record.id;
+                tag.title = `查看${getRecordTitle(table, record)}的角色档案`;
+                tag.setAttribute('aria-label', tag.title);
+            } else {
+                tag.classList.add('yzm-character-nearby-tag-unmatched');
+                tag.title = '暂无对应角色档案';
+            }
+            valueNode.appendChild(tag);
+        });
+    }
+
+    function openSurroundingCharacterProfile(root, recordId) {
+        const table = getActiveTable();
+        if (table?.id !== 'character_profile') return;
+        const record = getRecords(table.id).find((entry) => entry.id === recordId);
+        if (!record) return;
+
+        closeRecordActionMenu(root);
+        setActiveRecordId(table.id, record.id);
+        const findPrimaryItem = () => Array.from(root.querySelectorAll('.yzm-primary-item[data-yzm-record-id]'))
+            .find((item) => item.dataset.yzmRecordId === record.id);
+        let primaryItem = findPrimaryItem();
+        if (!primaryItem || primaryItem.hidden) {
+            const search = root.querySelector('.yzm-primary-search .yzm-search-input');
+            if (search && !primaryRecordMatchesQuery(table, record, search.value)) search.value = '';
+            const query = search?.value || '';
+            const records = getPrimaryDisplayRecords(table.id).filter((entry) => primaryRecordMatchesQuery(table, entry, query));
+            const list = root.querySelector('.yzm-primary-list');
+            if (list) {
+                list.dataset.yzmRenderKey = `${table.id}\u0000${query.trim().toLowerCase()}`;
+                list.dataset.yzmRenderLimit = String(Math.max(
+                    Number(list.dataset.yzmRenderLimit) || PRIMARY_LIST_BATCH_SIZE,
+                    records.indexOf(record) + 1,
+                ));
+            }
+            renderPrimaryList(root);
+            primaryItem = findPrimaryItem();
+        }
+        refreshPrimaryListSelection(root, table, record.id);
+        renderTableWorkspace(root);
+        bindPanelInteractions(root);
+        primaryItem?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
 
     function formatCharacterPanelText(title, text = '') {
@@ -15991,7 +16053,9 @@
         intro.textContent = '本次更新内容：';
         const list = document.createElement('ul');
         [
-            '【优化】优化填表/总结任务的请求结构。',
+            '【优化】角色档案中的“周围角色”改为独立小方框标签，省略名字间的逗号，支持自动换行。',
+            '【新增】点击周围角色的名字可跳转到对应角色档案，支持已登记的别名；暂无档案的角色以浅色标签显示。',
+            '【优化】扩充图谱的亲属、同事/合作与亲密关系称谓识别，修正师徒关系误判为亲属的问题，并统一双向关系合并后的线条与详情分类。',
         ].forEach((text) => {
             const item = document.createElement('li');
             item.textContent = text;
@@ -19511,6 +19575,16 @@
                 openTableEditor(root);
             });
         }
+
+        root.querySelectorAll('.yzm-character-nearby-tag[data-yzm-nearby-record-id]').forEach((button) => {
+            if (button.dataset.yzmBound === 'true') return;
+            button.dataset.yzmBound = 'true';
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openSurroundingCharacterProfile(root, button.dataset.yzmNearbyRecordId);
+            });
+        });
 
         root.querySelectorAll('.yzm-character-todo-marker[data-yzm-todo-source-index]').forEach((button) => {
             if (button.dataset.yzmBound === 'true') return;

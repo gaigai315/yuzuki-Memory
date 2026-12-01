@@ -7495,6 +7495,55 @@
     white-space: normal;
 }
 
+#yzm-memory-root .yzm-character-nearby-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+#yzm-memory-root .yzm-character-nearby-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 28px;
+    margin: 0;
+    padding: 3px 8px;
+    color: var(--yzm-icon);
+    background: var(--yzm-surface-strong);
+    border: 1px solid var(--yzm-border);
+    border-radius: 5px;
+    box-sizing: border-box;
+    box-shadow: none;
+    font: inherit;
+    line-height: 1.45;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    cursor: pointer;
+    transition: background 160ms ease, border-color 160ms ease;
+}
+
+#yzm-memory-root button.yzm-character-nearby-tag:hover,
+#yzm-memory-root button.yzm-character-nearby-tag:active {
+    background: var(--yzm-hover);
+    border-color: var(--yzm-icon);
+}
+
+#yzm-memory-root button.yzm-character-nearby-tag:focus-visible {
+    outline: 2px solid var(--yzm-selected-color);
+    outline-offset: 2px;
+}
+
+#yzm-memory-root .yzm-character-nearby-tag-unmatched {
+    color: var(--yzm-muted);
+    background: var(--yzm-row-bg);
+    cursor: default;
+}
+
 #yzm-memory-root .yzm-character-gender-value {
     display: inline-flex;
     align-items: center;
