@@ -149,7 +149,7 @@
             : '';
     }
 
-    function getMessageSignature(message, swipe = getCurrentSwipe(message)) {
+    function getMessageSignature(message, swipe = getCurrentSwipe(message), textHash = hashText(getMessageText(message, swipe))) {
         if (!message || typeof message !== 'object') return '';
         const swipeId = normalizeSwipe(swipe);
         const currentSwipe = getCurrentSwipe(message);
@@ -160,7 +160,7 @@
         return [
             message.is_user === true || message.role === 'user' ? 'u' : 'a',
             swipeId,
-            hashText(getMessageText(message, swipeId)),
+            textHash,
             String(swipeExtra.gen_id
                 ?? swipeExtra.generation_id
                 ?? swipeExtra.swipe_generation_id
@@ -176,14 +176,14 @@
         ].join('|');
     }
 
-    function getLegacyMessageSignature(message, swipe = getCurrentSwipe(message)) {
+    function getLegacyMessageSignature(message, swipe, textHash) {
         if (!message || typeof message !== 'object') return '';
         const swipeId = normalizeSwipe(swipe);
         const extra = message.extra && typeof message.extra === 'object' ? message.extra : {};
         return [
             message.is_user === true || message.role === 'user' ? 'u' : 'a',
             swipeId,
-            hashText(getMessageText(message, swipeId)),
+            textHash,
             String(extra.gen_id ?? extra.generation_id ?? extra.swipe_generation_id ?? ''),
             String(message.send_date ?? message.gen_started ?? extra.send_date ?? ''),
         ].join('|');
@@ -191,11 +191,12 @@
 
     function getMessageSignatureCandidates(message, swipe = getCurrentSwipe(message)) {
         const swipeId = normalizeSwipe(swipe);
-        const candidates = [getMessageSignature(message, swipeId)];
+        const textHash = hashText(getMessageText(message, swipeId));
+        const candidates = [getMessageSignature(message, swipeId, textHash)];
         // The legacy signature read top-level generation metadata, which only
         // describes the currently selected Swipe.
         if (swipeId === getCurrentSwipe(message)) {
-            candidates.push(getLegacyMessageSignature(message, swipeId));
+            candidates.push(getLegacyMessageSignature(message, swipeId, textHash));
         }
         return [...new Set(candidates.filter(Boolean))];
     }
@@ -518,18 +519,17 @@
             weakSignatureEntries.get(weakSignature).push(entry);
         });
         const weakChatSlotCounts = new Map();
-        (Array.isArray(chat) ? chat : []).forEach((message) => {
-            for (let swipe = 0; swipe < getMessageSwipeCount(message); swipe += 1) {
-                const weakSignature = getWeakSignature(getMessageSignature(message, swipe));
-                weakChatSlotCounts.set(weakSignature, (weakChatSlotCounts.get(weakSignature) || 0) + 1);
-            }
-        });
+        const signaturesByFloor = [];
         const matchingMarkerSlotKeysByEntryId = new Map();
         (Array.isArray(chat) ? chat : []).forEach((message, floor) => {
             const currentSwipe = getCurrentSwipe(message);
+            const floorSignatures = signaturesByFloor[floor] = [];
             for (let swipe = 0; swipe < getMessageSwipeCount(message); swipe += 1) {
                 const slotKey = `${floor}:${swipe}`;
-                const signatureSet = new Set(getMessageSignatureCandidates(message, swipe));
+                const signatures = getMessageSignatureCandidates(message, swipe);
+                floorSignatures[swipe] = signatures;
+                const weakSignature = getWeakSignature(signatures[0]);
+                weakChatSlotCounts.set(weakSignature, (weakChatSlotCounts.get(weakSignature) || 0) + 1);
                 const markerCandidates = swipe === currentSwipe
                     ? [getTopMarker(message), getStoredSwipeMarker(message, swipe)]
                     : [getStoredSwipeMarker(message, swipe)];
@@ -539,7 +539,7 @@
                     const entryId = String(marker.entryId || '').trim();
                     if (!entryId || seenEntryIds.has(entryId)) return;
                     seenEntryIds.add(entryId);
-                    if (!signatureSet.has(String(ledger.entries[entryId]?.signature || ''))) return;
+                    if (!signatures.includes(String(ledger.entries[entryId]?.signature || ''))) return;
                     if (!matchingMarkerSlotKeysByEntryId.has(entryId)) {
                         matchingMarkerSlotKeysByEntryId.set(entryId, new Set());
                     }
@@ -555,7 +555,7 @@
                 const markerCandidates = swipe === currentSwipe
                     ? [getTopMarker(message), getStoredSwipeMarker(message, swipe)]
                     : [getStoredSwipeMarker(message, swipe)];
-                const signatureCandidates = getMessageSignatureCandidates(message, swipe);
+                const signatureCandidates = signaturesByFloor[floor][swipe];
                 const signatureSet = new Set(signatureCandidates);
                 const validMarkers = markerCandidates.filter((candidate) => (
                     isValidMarker(ledger, candidate, swipe, claimedEntryIds)
@@ -597,7 +597,7 @@
                 }
 
                 if (!marker && !markerCandidates.some(Boolean)) {
-                    const weakSignature = getWeakSignature(getMessageSignature(message, swipe));
+                    const weakSignature = getWeakSignature(signatureCandidates[0]);
                     const weakCandidates = weakSignatureEntries.get(weakSignature) || [];
                     const candidate = weakCandidates.length === 1 ? weakCandidates[0] : null;
                     if (candidate
