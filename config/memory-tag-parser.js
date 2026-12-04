@@ -761,6 +761,42 @@
         return [date, body].filter(Boolean).join('\t').trim();
     }
 
+    // An explicitly dated, already canonical row has the same meaning in isolation
+    // and after any earlier row. Let the ledger verify these histories in one batch.
+    function collectIndependentPlotItems(state, entries) {
+        const plot = YuzukiMemory.PlotSummary;
+        if (!plot?.normalizeStoredItems) return null;
+        const groups = { main: [], branch: [] };
+        for (const { rows, floor, floorScope } of entries) {
+            for (const row of rows) {
+                if (findTable(state, row.table)?.id !== PLOT_SUMMARY_TABLE_ID || isExcludedPlotSummaryRow(row)) continue;
+                const text = plotRowToText(row);
+                if (!text) continue;
+                const parsed = plot.normalizeStoredItems([text]);
+                if (parsed.length !== 1 || !parsed[0].date || parsed[0].raw !== text) return null;
+                const kind = getPlotKind(row.primaryValue) === 'branch' ? 'branch' : 'main';
+                groups[kind].push({
+                    kind, line: text,
+                    meta: {
+                        id: createPlotLineId(), text, source: 'realtime',
+                        sourceRange: { start: floor, end: floor + 1 },
+                        floorScope: YuzukiMemory.Storage?.normalizeFloorScope?.(
+                            floorScope, YuzukiMemory.Storage?.getCurrentFloorScope?.()
+                        ) || floorScope || null,
+                        createdAt: Date.now(),
+                    },
+                });
+            }
+        }
+        const items = [];
+        for (const group of Object.values(groups)) {
+            const sorted = plot.normalizeStoredItems(group.map((item) => item.line));
+            if (sorted.length !== group.length) return null;
+            for (const item of sorted) items.push(group[item.metaIndex]);
+        }
+        return items;
+    }
+
     function applyMemoryRow(state, row, options = {}) {
         const table = findTable(state, row.table);
         if (!table || table.hidden || table.id === FIXED_SUMMARY_TABLE_ID) return false;
@@ -1268,6 +1304,7 @@
         processMessage,
         clearPendingMessage,
         applyRowsToState,
+        collectIndependentPlotItems,
         preparePlotReplay,
         mergeAliasDuplicateRecords,
         cleanColumnName,

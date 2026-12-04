@@ -649,6 +649,30 @@ test('markerless cloud chat recovers active floors by signature before deletion 
     assert.equal(storedState.floorLedger.activeEntries.length, 1);
 });
 
+test('aligned dated plot history is verified without replay, including after manual edits', () => {
+    const { MemoryTagParser: parser, FloorLedger: ledger } = window.YuzukiMemory;
+    storedState = parser.createDefaultState();
+    chat = [];
+    for (let floor = 0; floor < 12; floor++) {
+        const message = assistantMemoryMessage(`#剧情摘要\n[2026年1月4日,08:00-09:15]|内容:剧情事件${floor}`);
+        chat.push(message);
+        assert.equal(parser.applyMemoryText(message.mes, { floor, dispatch: false }).success, true);
+    }
+    const record = storedState.records.plot_summary[0];
+    record.values.主线 = record.values.主线.replace('剧情事件0', '手工修改');
+    record.plotItemMeta.main[0].editedAt = 10;
+    const expected = clone(record);
+    const original = parser.applyRowsToState;
+    parser.applyRowsToState = () => assert.fail('aligned dated history should not replay');
+    try {
+        assert.equal(ledger.reconcileNow({ reason: 'chat_changed' }).reason, 'already_aligned');
+        assert.deepEqual(storedState.records.plot_summary[0], expected);
+    } finally {
+        parser.applyRowsToState = original;
+        timers.clear();
+    }
+});
+
 test('generic plot summaries write every item to main in realtime and batch trace', () => {
     const parser = window.YuzukiMemory.MemoryTagParser;
     const runner = window.YuzukiMemory.TaskRunner;

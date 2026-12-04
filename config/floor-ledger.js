@@ -1564,9 +1564,7 @@
         return allowance;
     }
 
-    function collectActivePlotAllowance(state, ledger, references, table) {
-        const emptyBaseline = createEmptyManagedRecords(state);
-        const canonicalRecords = replayEntries(state, ledger, references, emptyBaseline);
+    function collectActivePlotAllowance(state, ledger, references, table, canonicalRecords) {
         const canonicalItems = getPlotItems(canonicalRecords, table);
         const canonicalAllowance = createPlotAllowance();
         const hasCompleteCanonicalProvenance = canonicalItems.every((item) => {
@@ -1580,6 +1578,7 @@
         }
 
         const candidatesByWeakKey = new Map();
+        const emptyBaseline = createEmptyManagedRecords(state);
         normalizeActiveEntries(references).forEach((reference) => {
             const entry = ledger.entries[reference.id];
             if (!entry) return;
@@ -1895,9 +1894,24 @@
         const activeEntriesChanged = !activeEntriesEqual(previousEntries, nextEntries);
         const plotTable = (Array.isArray(state.tables) ? state.tables : [])
             .find((table) => table?.id === PLOT_TABLE_ID);
+        const emptyPlotBaseline = !ledger.baselineRecords[PLOT_TABLE_ID]?.length;
+        const independentItems = plotTable && !activeEntriesChanged && emptyPlotBaseline
+            ? YuzukiMemory.MemoryTagParser?.collectIndependentPlotItems?.(state, nextEntries.map(({ id, floor }) => ({
+                rows: ledger.entries[id].rows, floor, floorScope: ledger.entries[id].floorScope,
+            })))
+            : null;
+        let canonicalAllowance;
+        if (independentItems) {
+            canonicalAllowance = createPlotAllowance();
+            independentItems.forEach((item) => addPlotAllowanceItem(canonicalAllowance, item));
+            attachActivePlotRangeScopes(canonicalAllowance, independentItems);
+        }
+        const canonicalRecords = plotTable && !canonicalAllowance
+            ? replayEntries(state, ledger, nextEntries, createEmptyManagedRecords(state))
+            : null;
         const activePlotAllowance = plotTable
             ? mergePlotAllowancesMax(
-                collectActivePlotAllowance(state, ledger, nextEntries, plotTable),
+                canonicalAllowance || collectActivePlotAllowance(state, ledger, nextEntries, plotTable, canonicalRecords),
                 collectManualReplayPlotAllowance(state, plotTable),
             )
             : createPlotAllowance();
@@ -1920,15 +1934,15 @@
                 validRecords = cloneManagedRecords(rebuiltRecords);
                 applyExternalOverlay(currentRecords, expectedRecords, rebuiltRecords, state.tables);
                 replaceManagedRecords(state, rebuiltRecords);
-            } else {
-                validRecords = replayEntries(state, ledger, nextEntries);
+            } else if (plotTable && !canonicalAllowance) {
+                validRecords = emptyPlotBaseline ? canonicalRecords : replayEntries(state, ledger, nextEntries);
             }
 
             const deletedPlotItemCount = applyPlotDeletionPolicies(state.records);
             const currentPlotReconcile = plotTable
                 ? pruneOrphanedRealtimePlotItems(
                     state.records,
-                    mergePlotAllowancesMax(
+                    canonicalAllowance ? activePlotAllowance : mergePlotAllowancesMax(
                         collectRealtimePlotAllowance(validRecords, plotTable),
                         activePlotAllowance,
                     ),
