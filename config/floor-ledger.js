@@ -2116,6 +2116,14 @@
     }
 
     function bindChatMutationObserver() {
+        // TT recycles message elements when the visible chat window moves.
+        // Its delete events and the chat-data monitor already cover real removals.
+        if (window.__TAURITAVERN__) {
+            chatObserver?.disconnect?.();
+            chatObserver = null;
+            observedChatElement = null;
+            return;
+        }
         if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return;
         const chatElement = document.getElementById('chat');
         if (!chatElement) {
@@ -2128,6 +2136,7 @@
         chatObserver?.disconnect?.();
         observedChatElement = chatElement;
         chatObserver = new MutationObserver((mutations) => {
+            if (window.__TAURITAVERN__) return;
             const removedMessage = mutations.some((mutation) => (
                 [...(mutation.removedNodes || [])].some(removedMessageNode)
             ));

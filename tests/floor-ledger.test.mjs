@@ -130,6 +130,28 @@ window.YuzukiMemory.BranchSnapshot = {
 
 const ledgerSource = fs.readFileSync(new URL('../config/floor-ledger.js', import.meta.url), 'utf8');
 vm.runInThisContext(ledgerSource, { filename: 'floor-ledger.js' });
+
+test('TT registers real deletion events without watching recycled chat elements', () => {
+    const events = new Map();
+    const delays = [];
+    const sandbox = {
+        window: {
+            __TAURITAVERN__: {}, YuzukiMemory: {},
+            setTimeout(fn, delay) { delays.push(delay); return delays.length; },
+            clearTimeout() {}, addEventListener() {},
+        },
+        SillyTavern: { getContext: () => ({
+            chat: [], eventTypes: { MESSAGE_DELETED: 'message_deleted' },
+            eventSource: { on(name, handler) { events.set(name, handler); } },
+        }) },
+        document: { addEventListener() {}, getElementById: () => ({}) },
+        MutationObserver: class { constructor() { assert.fail('TT chat elements are virtualized'); } },
+    };
+    vm.runInNewContext(ledgerSource, sandbox);
+    delays.length = 0;
+    events.get('message_deleted')();
+    assert.ok(delays.includes(180));
+});
 const floorLedger = window.YuzukiMemory.FloorLedger;
 timers.clear();
 
