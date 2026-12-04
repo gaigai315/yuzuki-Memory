@@ -28,6 +28,19 @@ vm.runInContext(source, sandbox, { filename: 'todo-manager.js' });
 
 const todoManager = sandbox.window.YuzukiMemory.TodoManager;
 
+test('a floor without a timestamp is checked again after a swipe or body edit', () => {
+    const message = { is_user: false, mes: '无时间', swipe_id: 0, swipes: ['无时间', '<time>2025年01月02日 14:30</time>'] };
+    const read = () => todoManager.getStoryTimeForFloor(0, { chat: [message] });
+    assert.equal(read(), null);
+    assert.equal(read(), null);
+    message.swipe_id = 1;
+    assert.equal(read().time, '14:30');
+    message.swipe_id = 0;
+    assert.equal(read(), null);
+    message.mes = '<time>2025年01月02日 15:30</time>';
+    assert.equal(read().time, '15:30');
+});
+
 test('ancient globalTime status bars expose regnal date and clock time', () => {
     const storyTime = todoManager.parseStoryTimeText([
         '<globalTime>',

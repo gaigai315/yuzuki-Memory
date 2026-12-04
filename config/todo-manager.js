@@ -15,6 +15,7 @@
     let bound = false;
     let bindRetryTimer = null;
     let cleanupTimer = null;
+    const messagesWithoutStoryTime = new WeakMap();
     let cleaning = false;
 
     function getContext() {
@@ -844,13 +845,19 @@
         if (!isAssistantMessage(message)) return null;
 
         const bodyText = getMessageBodyText(message);
+        const selectedText = getMessageText(message);
+        const cached = messagesWithoutStoryTime.get(message);
+        if (cached && cached.bodyText === bodyText && cached.selectedText === selectedText) return null;
+        messagesWithoutStoryTime.delete(message);
         const bodyTime = parseStoryTimeText(bodyText);
         if (bodyTime) return { ...bodyTime, floor: target };
 
-        const selectedText = getMessageText(message);
-        if (!selectedText || selectedText === bodyText) return null;
-        const selectedTime = parseStoryTimeText(selectedText);
-        return selectedTime ? { ...selectedTime, floor: target } : null;
+        if (selectedText && selectedText !== bodyText) {
+            const selectedTime = parseStoryTimeText(selectedText);
+            if (selectedTime) return { ...selectedTime, floor: target };
+        }
+        messagesWithoutStoryTime.set(message, { bodyText, selectedText });
+        return null;
     }
 
     function getStoryTimeForRange(range = {}, context = getContext()) {

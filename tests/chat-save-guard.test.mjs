@@ -92,6 +92,27 @@ function createHost({ metadataApi = true } = {}) {
     return host;
 }
 
+test('concurrent first saves share a remote read and both reject a longer saved chat', async () => {
+    const host = createHost();
+    host.context.getRequestHeaders = () => ({});
+    let reads = 0;
+    let finishRead;
+    host.sandbox.window.fetch = () => {
+        reads += 1;
+        return new Promise(resolve => { finishRead = resolve; });
+    };
+    const save = () => host.storage.saveChatForTarget(host.storage.captureChatSaveTarget());
+    const results = Promise.all([save(), save()]);
+    assert.equal(reads, 1);
+    finishRead({ ok: true, json: async () => Array(5).fill({}) });
+    assert.deepEqual(await results, [false, false]);
+    assert.equal(host.saves.length, 0);
+    const retry = save();
+    assert.equal(reads, 2);
+    finishRead({ ok: true, json: async () => Array(4).fill({}) });
+    assert.equal(await retry, true);
+});
+
 test('stable plugin-state saves continue to call the host metadata API', () => {
     const host = createHost();
     assert.equal(host.queueSave(), true);

@@ -281,6 +281,8 @@
     let loadedSessionId = null;
     let sessionStateReady = false;
     let sessionLoadRevision = 0;
+    let workspaceRefreshPending = false;
+    let chatReloadTimer = null;
     let floatingResizeController = null;
     let floatingResizeTimer = null;
     let floatingVisibilityTimer = null;
@@ -4452,6 +4454,8 @@
 
     function refreshActiveWorkspace(root) {
         if (!root) return;
+        workspaceRefreshPending = !isMemoryShellElementOpen(root.querySelector('.yzm-shell'));
+        if (workspaceRefreshPending) return;
         renderPanelState(root);
         if (activeWorkspaceView === 'config') renderConfigWorkspace(root);
         else if (activeWorkspaceView === 'api') renderApiWorkspace(root);
@@ -19894,7 +19898,6 @@
             memoryState = prepareLoadedState(getStorage()?.loadState?.(createDefaultState(), loadedSessionId));
             applyResolvedPromptSchemeToState({ save: false });
             refreshActiveWorkspace(root);
-            scheduleSessionWorkspaceRefresh(root, loadedSessionId);
             getStorage()?.endSessionSwitch?.();
             sessionStateReady = Boolean(loadedSessionId);
             if (sessionStateReady) {
@@ -20003,16 +20006,6 @@
         updateStoryDirectorActionButtons();
     }
 
-    function scheduleSessionWorkspaceRefresh(root, sessionId) {
-        [650, 1300].forEach((delay) => {
-            window.setTimeout(() => {
-                const currentSessionId = getStorage()?.getCurrentSessionId?.() || loadedSessionId;
-                if (sessionId && currentSessionId && sessionId !== currentSessionId) return;
-                refreshActiveWorkspace(root);
-            }, delay);
-        });
-    }
-
     function bindChatContextRefresh() {
         if (!vectorLibraryRefreshBound) {
             vectorLibraryRefreshBound = true;
@@ -20033,8 +20026,12 @@
             eventSource.on(eventTypes.CHAT_CHANGED, () => {
                 const root = document.getElementById(ROOT_ID);
                 if (!root) return;
-                window.setTimeout(() => reloadStateFromStorage(), 80);
-                window.setTimeout(() => reloadStateFromStorage(), 420);
+                const revision = sessionLoadRevision;
+                window.clearTimeout(chatReloadTimer);
+                chatReloadTimer = window.setTimeout(() => {
+                    // A changed session has its own load. Same-ID reloads still need a refresh.
+                    if (revision === sessionLoadRevision) reloadStateFromStorage();
+                }, 420);
             });
         }
         if (eventTypes.MESSAGE_DELETED) {
@@ -20061,6 +20058,7 @@
         setMemoryShellOpen(root, shell, opening);
         updateFloatingIconVisibility();
         if (isMemoryShellElementOpen(shell)) {
+            if (workspaceRefreshPending) refreshActiveWorkspace(root);
             applySavedDesktopShellGeometry(shell);
             maybeShowUpdateNotice(root);
         }

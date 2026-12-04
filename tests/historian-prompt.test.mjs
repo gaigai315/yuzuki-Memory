@@ -581,7 +581,7 @@ test('story director progress indicator follows the live runtime lifecycle', () 
     const bindIndicator = getFunctionSource(
         memoryWindowSource,
         'bindStoryDirectorProgressListener',
-        'scheduleSessionWorkspaceRefresh',
+        'bindChatContextRefresh',
     );
 
     assert.match(ensureIndicator, /yzm-story-director-progress/);

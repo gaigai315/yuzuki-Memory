@@ -17,6 +17,7 @@
     let chatSaveRevision = 0;
     let chatSaveEventSource = null;
     let verifiedChatSaveTarget = null;
+    let pendingChatVerification = null;
     let verifiedChatMessageCount = 0;
     const quotaBlockedSessions = new Set();
 
@@ -389,6 +390,8 @@
         window.clearTimeout(chatSaveTimer);
         chatSaveTimer = null;
         pendingMetadataSave = null;
+        pendingChatVerification?.controller?.abort();
+        pendingChatVerification = null;
         verifiedChatSaveTarget = null;
         verifiedChatMessageCount = 0;
         chatSaveRevision += 1;
@@ -441,11 +444,25 @@
 
         const character = context.characters?.[context.characterId];
         if (!target.groupId && !character?.avatar) return false;
+        if (pendingChatVerification?.target.messageCount === target.messageCount
+            && isChatSaveTargetCurrent(pendingChatVerification.target, context)) {
+            return pendingChatVerification.result;
+        }
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const pending = { target, controller, result: readPersistedChat(target, context, character, controller) };
+        pendingChatVerification = pending;
+        try {
+            return await pending.result;
+        } finally {
+            if (pendingChatVerification === pending) pendingChatVerification = null;
+        }
+    }
+
+    async function readPersistedChat(target, context, character, controller) {
         const endpoint = target.groupId ? '/api/chats/group/get' : '/api/chats/get';
         const body = target.groupId
             ? { id: target.chatId }
             : { ch_name: character.name, file_name: target.chatId, avatar_url: character.avatar };
-        const controller = typeof AbortController === 'function' ? new AbortController() : null;
         const timeout = controller ? window.setTimeout(() => controller.abort(), 10000) : null;
         let persisted;
         try {
