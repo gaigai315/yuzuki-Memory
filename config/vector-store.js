@@ -1645,7 +1645,10 @@
 
         async syncSummaryToBook(chunks, sessionId = 'default', bookName = '') {
             await this.whenReady();
-            const normalizedChunks = await this.normalizeChunks(chunks);
+            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
+                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
+                : chunks;
+            const normalizedChunks = await this.normalizeChunks(filteredChunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_SUMMARY, normalizedSessionId)
                 || `yzm_summary_book_${normalizedSessionId.replace(/[^\w-]/g, '_')}`;
@@ -1796,7 +1799,10 @@
         }
 
         async syncCharacterProfilesToBook(chunks, sessionId = 'default', bookName = '') {
-            const normalizedChunks = await this.normalizeChunks(chunks);
+            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
+                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
+                : chunks;
+            const normalizedChunks = await this.normalizeChunks(filteredChunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_CHARACTER_PROFILE, normalizedSessionId)
                 || this.getCharacterProfileBookId(normalizedSessionId);
@@ -1840,7 +1846,10 @@
         }
 
         async syncItemTrackingToBook(chunks, sessionId = 'default', bookName = '') {
-            const normalizedChunks = await this.normalizeChunks(chunks);
+            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
+                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
+                : chunks;
+            const normalizedChunks = await this.normalizeChunks(filteredChunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_ITEM_TRACKING, normalizedSessionId)
                 || this.getItemTrackingBookId(normalizedSessionId);
@@ -1884,7 +1893,10 @@
         }
 
         async syncWorldSettingsToBook(chunks, sessionId = 'default', bookName = '') {
-            const normalizedChunks = await this.normalizeChunks(chunks);
+            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
+                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
+                : chunks;
+            const normalizedChunks = await this.normalizeChunks(filteredChunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_WORLD_SETTING, normalizedSessionId)
                 || this.getWorldSettingBookId(normalizedSessionId);
@@ -2376,7 +2388,10 @@
             }
             const settings = YuzukiMemory.EmbeddingClient.loadSettings();
             const rerankSettings = YuzukiMemory.RerankClient?.loadSettings?.() || { enabled: false };
-            const sourceQuery = String(query || '').trim();
+            const rawQuery = String(query || '').trim();
+            const sourceQuery = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
+                ? YuzukiMemory.TaskRunner.filterContentByTags(rawQuery).trim()
+                : rawQuery;
             if (!sourceQuery) {
                 console.info('[yuzuki-Memory Vector] 搜索跳过：查询文本为空');
                 return [];

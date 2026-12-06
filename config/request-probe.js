@@ -832,7 +832,10 @@
             if (isSystemLikeMessage(item)) continue;
             const roleKind = getMessageRoleKind(item);
             if (!roleKind) continue;
-            const text = getMessageText(item).trim();
+            const rawText = getMessageText(item).trim();
+            const text = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
+                ? YuzukiMemory.TaskRunner.filterContentByTags(rawText).trim()
+                : rawText;
             if (text) collected.unshift(text);
         }
         console.info('[yuzuki-Memory Vector] 检索上下文收集', {

@@ -117,12 +117,26 @@
 
     async function rerank(query, documents, rawSettings = null, options = {}) {
         const settings = normalizeSettings(rawSettings || loadSettings());
-        const cleanQuery = String(query || '').trim();
+        let cleanQuery = String(query || '').trim();
         const cleanDocuments = (Array.isArray(documents) ? documents : []).map((item) => String(item || '').trim()).filter(Boolean);
         if (!cleanQuery) throw new Error('Rerank 查询文本不能为空');
         if (!cleanDocuments.length) return [];
         if (!settings.baseUrl) throw new Error('未配置 Rerank API URL');
         if (!settings.model) throw new Error('未配置 Rerank 模型');
+
+        // Rerank providers commonly enforce a much smaller query limit than
+        // the model context window. Reuse the embedding client's conservative
+        // query budget and keep the newest tail, which is also the behavior
+        // used for vector search queries.
+        const fitQuery = YuzukiMemory.EmbeddingClient?.fitTextToTokenLimit;
+        if (fitQuery) {
+            const fitted = await fitQuery(cleanQuery, { keepEnd: true });
+            if (fitted?.truncated) {
+                cleanQuery = String(fitted.text || '').trim();
+                console.warn(`[yuzuki-Memory Rerank] 查询超过 ${fitted.maxTokens} 的保守估算预算，已保留最新尾部。`);
+            }
+        }
+        if (!cleanQuery) throw new Error('Rerank 查询文本截断后为空');
 
         const controller = new AbortController();
         const timeoutId = window.setTimeout(() => controller.abort(), settings.timeoutMs);
