@@ -1645,10 +1645,7 @@
 
         async syncSummaryToBook(chunks, sessionId = 'default', bookName = '') {
             await this.whenReady();
-            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
-                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
-                : chunks;
-            const normalizedChunks = await this.normalizeChunks(filteredChunks);
+            const normalizedChunks = await this.normalizeChunks(chunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_SUMMARY, normalizedSessionId)
                 || `yzm_summary_book_${normalizedSessionId.replace(/[^\w-]/g, '_')}`;
@@ -1799,10 +1796,7 @@
         }
 
         async syncCharacterProfilesToBook(chunks, sessionId = 'default', bookName = '') {
-            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
-                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
-                : chunks;
-            const normalizedChunks = await this.normalizeChunks(filteredChunks);
+            const normalizedChunks = await this.normalizeChunks(chunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_CHARACTER_PROFILE, normalizedSessionId)
                 || this.getCharacterProfileBookId(normalizedSessionId);
@@ -1846,10 +1840,7 @@
         }
 
         async syncItemTrackingToBook(chunks, sessionId = 'default', bookName = '') {
-            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
-                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
-                : chunks;
-            const normalizedChunks = await this.normalizeChunks(filteredChunks);
+            const normalizedChunks = await this.normalizeChunks(chunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_ITEM_TRACKING, normalizedSessionId)
                 || this.getItemTrackingBookId(normalizedSessionId);
@@ -1893,10 +1884,7 @@
         }
 
         async syncWorldSettingsToBook(chunks, sessionId = 'default', bookName = '') {
-            const filteredChunks = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
-                ? (Array.isArray(chunks) ? chunks : [chunks]).map((chunk) => YuzukiMemory.TaskRunner.filterContentByTags(chunk)).filter(Boolean)
-                : chunks;
-            const normalizedChunks = await this.normalizeChunks(filteredChunks);
+            const normalizedChunks = await this.normalizeChunks(chunks);
             const normalizedSessionId = String(sessionId || 'default');
             const id = this.findSessionBookId(BOOK_KIND_WORLD_SETTING, normalizedSessionId)
                 || this.getWorldSettingBookId(normalizedSessionId);
