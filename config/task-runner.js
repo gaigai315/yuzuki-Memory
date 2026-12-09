@@ -167,7 +167,16 @@
             || options?.dry_run === true
             || options?.dryRun === true
             || options?.isDryRun === true;
-        return !isDryRun && String(type || 'normal').trim().toLowerCase() !== 'quiet';
+        // Memory trace/summary requests use Tavern's own generation endpoint too.
+        // Their lifecycle events must stay in the background lane; otherwise the
+        // request can acquire the foreground lock and leave auto tasks waiting
+        // after the real streamed assistant message has already finished.
+        const isInternalMemoryTask = options?.yzmMemoryInternalApi === true
+            || options?.yzmMemoryTask === true
+            || (options?.yzmMemoryTask && typeof options.yzmMemoryTask === 'object');
+        return !isDryRun
+            && !isInternalMemoryTask
+            && String(type || 'normal').trim().toLowerCase() !== 'quiet';
     }
 
     async function trackAutoTaskRequest(requestPromise, options = {}) {
