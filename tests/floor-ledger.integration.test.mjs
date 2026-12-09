@@ -1219,3 +1219,34 @@ test('realtime apply migrates a changed table shape before replacing the same-fl
     assert.equal(ledger.reconcileNow({ reason: 'message_deleted', pruneRemoved: true, force: true }).changed, true);
     assert.deepEqual(storedState.records.plot_summary, []);
 });
+
+test('batched plot rows match sequential writes across duplicates, midnight and hidden history', () => {
+    const parser = window.YuzukiMemory.MemoryTagParser;
+    const rowsFor = (lines) => parser.extractMemoryRows(assistantMemoryMessage(
+        ['#主线摘要', ...lines].join('\n')
+    ).mes);
+    const initial = parser.createDefaultState();
+    const options = { range: { start: 4, end: 5 } };
+    parser.applyRowsToState(initial, rowsFor(['[2026年1月1日,22:00] | 内容: 旧事件']), options);
+    initial.records.plot_summary[0].hiddenPlotItems.main[0] = true;
+    const rows = rowsFor([
+        '[2026年1月1日,23:58] | 内容: 夜谈',
+        '[2026年1月1日,22:00] | 内容: 旧事件',
+        '[00:05] | 内容: 跨天',
+        '[2026年1月2日,09:00] | 内容: 出门',
+    ]);
+    assert.equal(rows.length, 4);
+    const batch = clone(initial);
+    const single = clone(initial);
+    assert.equal(parser.applyRowsToState(batch, rows, options), 4);
+    rows.forEach((row) => parser.applyRowsToState(single, [row], options));
+    const comparable = (state) => {
+        const record = clone(state.records.plot_summary[0]);
+        record.plotItemMeta.main.slice(1).forEach((meta) => {
+            delete meta.id;
+            delete meta.createdAt;
+        });
+        return record;
+    };
+    assert.deepEqual(comparable(batch), comparable(single));
+});

@@ -696,7 +696,7 @@
         return normalizePlotStoredLines([line]).split(/\n+/).map((entry) => entry.trim()).filter(Boolean)[0] || String(line || '').trim();
     }
 
-    function syncPlotItemMetadata(record, kind, previousLines, nextLines, options = {}) {
+    function syncPlotItemMetadata(record, kind, previousLines, nextLines, options = {}, lineKeys = new Map()) {
         if (!record) return;
         const key = kind === 'branch' ? 'branch' : 'main';
         record.plotItemMeta = record.plotItemMeta && typeof record.plotItemMeta === 'object' ? record.plotItemMeta : {};
@@ -706,8 +706,12 @@
         const previousHidden = Array.isArray(record.hiddenPlotItems[key]) ? record.hiddenPlotItems[key].map(Boolean) : [];
         const metaByLine = new Map();
         const hiddenByLine = new Map();
+        const getLineKey = (line) => {
+            if (!lineKeys.has(line)) lineKeys.set(line, normalizePlotLineText(line));
+            return lineKeys.get(line);
+        };
         previousLines.forEach((line, index) => {
-            const normalized = normalizePlotLineText(line);
+            const normalized = getLineKey(line);
             if (!normalized) return;
             if (!metaByLine.has(normalized)) metaByLine.set(normalized, []);
             metaByLine.get(normalized).push(previousMeta[index] || null);
@@ -721,7 +725,7 @@
             YuzukiMemory.Storage?.getCurrentFloorScope?.()
         ) || options.floorScope || null;
         record.plotItemMeta[key] = nextLines.map((line) => {
-            const normalized = normalizePlotLineText(line);
+            const normalized = getLineKey(line);
             const existing = metaByLine.get(normalized)?.shift();
             if (existing) return existing;
             const metadata = {
@@ -738,7 +742,7 @@
             };
         });
         record.hiddenPlotItems[key] = nextLines.map((line) => {
-            const normalized = normalizePlotLineText(line);
+            const normalized = getLineKey(line);
             return hiddenByLine.get(normalized)?.shift() || false;
         });
     }
@@ -797,35 +801,26 @@
         return items;
     }
 
-    function applyMemoryRow(state, row, options = {}) {
-        const table = findTable(state, row.table);
-        if (!table || table.hidden || table.id === FIXED_SUMMARY_TABLE_ID) return false;
-
-        if (table.id === PLOT_SUMMARY_TABLE_ID) {
-            if (isExcludedPlotSummaryRow(row)) return false;
-            const field = getPlotKind(row.primaryValue) === 'branch' ? '支线' : '主线';
-            const kind = field === '支线' ? 'branch' : 'main';
-            const text = plotRowToText(row);
-            if (!text) return false;
-            state.records = state.records && typeof state.records === 'object' ? state.records : {};
-            state.records[table.id] = Array.isArray(state.records[table.id]) ? state.records[table.id] : [];
-            let record = state.records[table.id][0];
-            if (!record) {
-                record = createRecord(table, {});
-                state.records[table.id].push(record);
-            }
-            record.values = record.values && typeof record.values === 'object' ? record.values : {};
-            const previousLines = String(record.values[field] || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
-            const nextText = normalizePlotStoredLines([
-                ...String(record.values[field] || '').split(/\n+/).map((line) => line.trim()).filter(Boolean),
-                text,
-            ]);
-            record.values[field] = nextText;
-            const nextLines = nextText.split(/\n+/).map((line) => line.trim()).filter(Boolean);
-            syncPlotItemMetadata(record, kind, previousLines, nextLines, options);
-            YuzukiMemory.BranchSnapshot?.applyDeletedPlotPolicy?.(record);
-            return true;
+    function writePlotRows(state, table, kind, texts, options, lineKeys) {
+        const field = kind === 'branch' ? '支线' : '主线';
+        state.records = state.records && typeof state.records === 'object' ? state.records : {};
+        state.records[table.id] = Array.isArray(state.records[table.id]) ? state.records[table.id] : [];
+        let record = state.records[table.id][0];
+        if (!record) {
+            record = createRecord(table, {});
+            state.records[table.id].push(record);
         }
+        record.values = record.values && typeof record.values === 'object' ? record.values : {};
+        const previousLines = String(record.values[field] || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
+        const nextText = normalizePlotStoredLines([...previousLines, ...texts]);
+        record.values[field] = nextText;
+        const nextLines = nextText.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+        syncPlotItemMetadata(record, kind, previousLines, nextLines, options, lineKeys);
+        YuzukiMemory.BranchSnapshot?.applyDeletedPlotPolicy?.(record);
+    }
+
+    function applyMemoryRow(state, row, options, table) {
+        if (!table || table.hidden || table.id === FIXED_SUMMARY_TABLE_ID) return false;
 
         state.records = state.records && typeof state.records === 'object' ? state.records : {};
         state.records[table.id] = Array.isArray(state.records[table.id]) ? state.records[table.id] : [];
@@ -904,9 +899,47 @@
 
     function applyRowsToState(state, rows = [], options = {}) {
         let count = 0;
-        (Array.isArray(rows) ? rows : []).forEach((row) => {
-            if (applyMemoryRow(state, row, options)) count += 1;
-        });
+        const lineKeys = new Map();
+        const input = Array.isArray(rows) ? rows : [];
+        for (let index = 0; index < input.length; index++) {
+            const row = input[index];
+            const table = findTable(state, row.table);
+            if (table?.id !== PLOT_SUMMARY_TABLE_ID) {
+                if (applyMemoryRow(state, row, options, table)) count++;
+                continue;
+            }
+            if (table.hidden || isExcludedPlotSummaryRow(row)) continue;
+            const kind = getPlotKind(row.primaryValue) === 'branch' ? 'branch' : 'main';
+            const text = plotRowToText(row);
+            if (!text) continue;
+            const texts = [text];
+            const record = state.records?.[table.id]?.[0];
+            const plot = YuzukiMemory.PlotSummary;
+            // Sorting after each insert affects undated rows and index-based deletion
+            // markers. Batch only self-contained dated lines in canonical histories.
+            if (plot && index + 1 < input.length && !record?.deletedPlotItemIdentities?.length) {
+                const independent = (line) => {
+                    const items = plot.normalizeStoredItems([line]);
+                    if (items.length !== 1 || !items[0].date || items[0].raw !== line) return false;
+                    lineKeys.set(line, line);
+                    return true;
+                };
+                const field = kind === 'branch' ? '支线' : '主线';
+                while (index + 1 < input.length) {
+                    const next = input[index + 1];
+                    if (next.table !== row.table || isExcludedPlotSummaryRow(next)
+                        || (getPlotKind(next.primaryValue) === 'branch') !== (kind === 'branch')) break;
+                    const nextText = plotRowToText(next);
+                    if (!independent(nextText)) break;
+                    if (texts.length === 1 && (!independent(text)
+                        || !String(record?.values?.[field] || '').split(/\n+/).filter(Boolean).every(independent))) break;
+                    texts.push(nextText);
+                    index++;
+                }
+            }
+            writePlotRows(state, table, kind, texts, options, lineKeys);
+            count += texts.length;
+        }
         return count;
     }
 
