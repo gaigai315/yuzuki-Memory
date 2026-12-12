@@ -1213,7 +1213,32 @@
         return record;
     }
 
+    function hasManualSummaryOrder(records) {
+        return Array.isArray(records) && records.some((record) => Number.isInteger(record?.summaryAutoIndex));
+    }
+
+    // The array carries the manual order. Retain the original scope and tie order for reset.
+    function setSummaryOrder(records, orderedIds = null) {
+        const byId = new Map(records.map((record) => [record.id, record]));
+        if (orderedIds === null) {
+            const restored = [...records].sort((a, b) =>
+                (a.summaryAutoIndex ?? Infinity) - (b.summaryAutoIndex ?? Infinity));
+            restored.forEach((record) => delete record.summaryAutoIndex);
+            return sortSummaryRecords(restored);
+        }
+        if (orderedIds.length !== records.length || new Set(orderedIds).size !== records.length
+            || orderedIds.some((id) => !byId.has(id))) return null;
+        rememberSummaryIndexes(records);
+        return orderedIds.map((id) => byId.get(id));
+    }
+
+    function rememberSummaryIndexes(records) {
+        let next = records.reduce((max, record) => Math.max(max, record.summaryAutoIndex ?? -1), -1) + 1;
+        records.forEach((record) => { record.summaryAutoIndex ??= next++; });
+    }
+
     function sortSummaryRecords(records = []) {
+        if (hasManualSummaryOrder(records)) return [...records];
         return sortSummaryItems(records, {
             getFallbackScope: (record) => getRecordFloorScope(record),
         });
@@ -1221,6 +1246,7 @@
 
     function sortSummaryRecordsInState(state) {
         if (!state?.records || !Array.isArray(state.records.memory_summary)) return state;
+        if (hasManualSummaryOrder(state.records.memory_summary)) rememberSummaryIndexes(state.records.memory_summary);
         state.records.memory_summary = sortSummaryRecords(
             state.records.memory_summary.map((record) => syncOrderedSummarySegments(record)),
         );
@@ -1752,6 +1778,8 @@
         ensureRecordFloorScope,
         sortSummarySegments,
         sortSummaryRecords,
+        hasManualSummaryOrder,
+        setSummaryOrder,
         sortSummaryRecordsInState,
         getGlobalTableColumns,
         setGlobalTableColumns,

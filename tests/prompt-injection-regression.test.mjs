@@ -773,6 +773,13 @@ test('branch summaries for one character share one injected message across floor
     await memory.VariableInjector.processBody(anchored);
     assert.equal(anchored.messages.filter((message) => message.content.includes('【支线总结：江栖年】')).length, 1);
     assert.equal(state.records.memory_summary.length, 5, 'injection must not rewrite stored records');
+    state.records.memory_summary.forEach((row, index) => { row.summaryAutoIndex = index; });
+    for (const anchor of ['', '{{MEMORY_SUMMARY}}']) {
+        const body = { messages: [{ role: 'system', content: anchor }, { role: 'user', content: '继续' }] };
+        await memory.VariableInjector.processBody(body);
+        const ids = body.messages.map(message => message.yzmMemorySummaryId).filter(Boolean);
+        assert.equal([...new Set(ids)].join(), state.records.memory_summary.map(row => row.id).join());
+    }
 });
 
 test('summary injection follows floor order instead of record creation order', () => {

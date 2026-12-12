@@ -137,6 +137,22 @@ test('bracket column syntax marks global columns without changing their stored n
     ]);
 });
 
+test('manual summary order survives reload and additions, reset restores scope and floor order', () => {
+    const { storage } = createStorageSandbox();
+    const rows = ['a', 'b', 'c'].map((id, index) => ({
+        id, floorScope: { id: index === 2 ? 'new' : 'old' }, values: { 楼层数: index ? '0-9' : '10-19' },
+    }));
+    assert.equal(storage.setSummaryOrder(rows, ['a', 'b']), null);
+    const manual = storage.setSummaryOrder(rows, ['c', 'a', 'b']);
+    const state = JSON.parse(JSON.stringify({ records: { memory_summary: manual } }));
+    state.records.memory_summary.push({ id: 'd', floorScope: { id: 'old' }, values: { 楼层数: '20-29' } });
+    storage.sortSummaryRecordsInState(state);
+    const records = state.records.memory_summary;
+    assert.equal(storage.sortSummaryRecords(records).map(row => row.id).join(), 'c,a,b,d');
+    assert.equal(storage.setSummaryOrder(records).map(row => row.id).join(), 'b,a,d,c');
+    assert.equal(storage.hasManualSummaryOrder(records), false);
+});
+
 test('summary records and grouped segments sort by floor within the same floor scope', () => {
     const { storage } = createStorageSandbox();
     const scope = { id: 'scope:summary-order' };

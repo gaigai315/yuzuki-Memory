@@ -32,6 +32,22 @@ test('summary commit rejects a missing summary table and whitespace output', () 
     assert.equal(state.records.memory_summary.length, 0);
 });
 
+test('merged optimization replaces the first selected row in manual order', () => {
+    const harness = createHarness({ activateAfterBind: false });
+    const state = harness.stateRef.current;
+    const rows = ['a', 'b', 'c', 'd'].map((id, index) => ({
+        id, summaryAutoIndex: 3 - index, floorScope: harness.floorScope,
+        values: { 总结标题: id, 楼层数: '0-9', 总结内容: id },
+    }));
+    state.records.memory_summary = rows;
+    const result = harness.taskRunner.commitSummaryOptimizeResult(state, {
+        targets: [rows[3], rows[1]], payloads: [{ kind: 'main', summary: '合并正文' }],
+    });
+    assert.equal(result.success, true, result.error);
+    assert.equal(state.records.memory_summary.map(row => row.values.总结内容).join(), 'a,合并正文,c');
+    assert.equal(result.record.summaryAutoIndex, 2);
+});
+
 test('later-created summaries are reordered by floor after commit', () => {
     const harness = createHarness({ activateAfterBind: false });
     const state = harness.stateRef.current;

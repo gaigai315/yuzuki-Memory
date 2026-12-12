@@ -776,6 +776,7 @@
         const records = tableId === FIXED_TABLE_ID && typeof getStorage()?.sortSummaryRecords === 'function'
             ? getStorage().sortSummaryRecords(sourceRecords)
             : sourceRecords;
+        if (tableId === FIXED_TABLE_ID && getStorage()?.hasManualSummaryOrder(records)) return records;
         return [
             ...records.filter((record) => !isRecordDisplayedAsVectorized(tableId, record)),
             ...records.filter((record) => isRecordDisplayedAsVectorized(tableId, record)),
@@ -16614,7 +16615,8 @@
             return;
         }
 
-        list.replaceChildren(...records.map((record, index) => createRecordOrganizerRow(table, record, index)));
+        const ordered = table.id === FIXED_TABLE_ID ? getStorage().sortSummaryRecords(records) : records;
+        list.replaceChildren(...ordered.map((record, index) => createRecordOrganizerRow(table, record, index)));
     }
 
     function bindRecordOrganizerDrag(root, table, list, rerenderOrganizer) {
@@ -16648,6 +16650,15 @@
                 return true;
             }
 
+            if (table.id === FIXED_TABLE_ID) {
+                const ordered = getStorage().setSummaryOrder(getRecords(table.id), orderedIds);
+                if (!ordered) {
+                    rerenderOrganizer();
+                    return false;
+                }
+                getState().records[table.id] = ordered;
+                return true;
+            }
             const recordMap = new Map(getRecords(table.id).map((record) => [record.id, record]));
             getState().records[table.id] = orderedIds
                 .map((id) => recordMap.get(id))
@@ -16659,45 +16670,57 @@
             const target = event.target instanceof Element ? event.target : null;
             const handle = target?.closest('[data-yzm-organizer-drag-handle]');
             const row = handle?.closest('.yzm-organizer-row');
-            if (!handle || !row) return;
+            if (!handle || !row || dragState || event.button !== 0) return;
 
             event.preventDefault();
             event.stopPropagation();
             row.classList.add('yzm-organizer-row-dragging');
-            handle.setPointerCapture?.(event.pointerId);
+            // Moving the row can release pointer capture on its handle.
+            list.setPointerCapture?.(event.pointerId);
             dragState = {
                 pointerId: event.pointerId,
                 row,
-                handle,
+                frame: null,
                 originalIds: getRowIds(),
             };
         });
 
-        list.addEventListener('pointermove', (event) => {
-            if (!dragState || event.pointerId !== dragState.pointerId) return;
-            event.preventDefault();
-
-            const row = dragState.row;
+        const moveRow = () => {
+            if (!dragState || !list.isConnected) return;
+            const { row, clientY } = dragState;
+            dragState.frame = null;
+            const bounds = list.getBoundingClientRect();
+            const edge = Math.min(40, bounds.height / 4);
+            const delta = clientY < bounds.top + edge ? -8 : clientY > bounds.bottom - edge ? 8 : 0;
+            const previous = list.scrollTop;
+            if (delta) list.scrollTop += delta;
+            if (list.scrollTop !== previous) dragState.frame = requestAnimationFrame(moveRow);
             const rows = [...list.querySelectorAll('.yzm-organizer-row:not(.yzm-organizer-row-dragging)')];
             let placed = false;
             rows.some((targetRow) => {
                 const rect = targetRow.getBoundingClientRect();
-                if (event.clientY < rect.top + rect.height / 2) {
-                    list.insertBefore(row, targetRow);
+                if (clientY < rect.top + rect.height / 2) {
+                    if (row.nextElementSibling !== targetRow) list.insertBefore(row, targetRow);
                     placed = true;
                     return true;
                 }
                 return false;
             });
-            if (!placed) list.appendChild(row);
+            if (!placed && row.nextElementSibling) list.appendChild(row);
+        };
+        list.addEventListener('pointermove', (event) => {
+            if (!dragState || event.pointerId !== dragState.pointerId) return;
+            event.preventDefault();
+            dragState.clientY = event.clientY;
+            if (dragState.frame === null) moveRow();
         });
 
         const finishDrag = (event) => {
             if (!dragState || event.pointerId !== dragState.pointerId) return;
             event.preventDefault();
 
-            const { row, handle } = dragState;
-            handle.releasePointerCapture?.(event.pointerId);
+            const { row, frame } = dragState;
+            if (frame !== null) cancelAnimationFrame(frame);
             row.classList.remove('yzm-organizer-row-dragging');
 
             if (saveDomOrder()) {
@@ -16708,13 +16731,15 @@
         };
 
         list.addEventListener('pointerup', finishDrag);
-        list.addEventListener('pointercancel', (event) => {
+        const cancelDrag = (event) => {
             if (!dragState || event.pointerId !== dragState.pointerId) return;
-            event.preventDefault();
-            dragState.handle.releasePointerCapture?.(event.pointerId);
+            if (dragState.frame !== null) cancelAnimationFrame(dragState.frame);
             dragState.row.classList.remove('yzm-organizer-row-dragging');
             dragState = null;
-        });
+            rerenderOrganizer();
+        };
+        list.addEventListener('pointercancel', cancelDrag);
+        list.addEventListener('lostpointercapture', cancelDrag);
     }
 
     function getSelectedOrganizerRecordIds(dialog) {
@@ -16892,7 +16917,14 @@
 
         const hint = document.createElement('div');
         hint.className = 'yzm-structure-hint';
+        const resetOrder = createIconButton('恢复自动排序', 'fa-solid fa-rotate-left', 'yzm-organizer-action');
         const updateHint = () => {
+            if (table.id === FIXED_TABLE_ID) {
+                const manual = getStorage().hasManualSummaryOrder(getRecords(table.id));
+                hint.textContent = manual ? '手动排序中，按列表顺序发送。 ' : '自动按篇章和楼层排序。拖动右侧双横线可调整发送顺序。';
+                if (manual) hint.appendChild(resetOrder);
+                return;
+            }
             hint.textContent = isTableAutoVectorizeEnabled(table.id)
                 ? '自动向量化已开启：未点亮爱心的条目会自动入库；点击向量化按钮时，仍按当前勾选项执行手动向量化。'
                 : '隐藏会让选中条目不再通过表格变量注入；不会删除条目，也不会写入全局配置。';
@@ -16909,6 +16941,11 @@
             renderRecordOrganizerList(list, table);
             updateRecordOrganizerSelection(dialog);
             updateHint();
+        };
+        resetOrder.onclick = () => {
+            getState().records[table.id] = getStorage().setSummaryOrder(getRecords(table.id));
+            refreshAfterRecordOrganizerChange(root, table);
+            rerenderOrganizer();
         };
         replayButton.onclick = () => {
             const input = window.prompt('重放剧情摘要（主线和支线）：请输入楼层范围（含首尾），例如 0-50。缺失楼层自动跳过。', '0-50');

@@ -847,6 +847,7 @@
     }
 
     function getSummaryEntryFloorGroupKey(entry) {
+        if (Number.isInteger(entry?.record?.summaryAutoIndex)) return entry;
         if (entry?.floorGroupKey) return entry.floorGroupKey;
         if (/支[线線]/.test(String(entry?.title || ''))) {
             const character = String(entry?.character || '').trim();
