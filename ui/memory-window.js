@@ -149,7 +149,7 @@
     const CONFIG_SECTIONS = [
         { id: 'plugin', label: '插件配置', icon: 'fa-solid fa-gear' },
         { id: 'init', label: '基础设置', icon: 'fa-solid fa-pen' },
-        { id: 'autoSummary', label: '自动总结', icon: 'fa-solid fa-window-restore' },
+        { id: 'autoSummary', label: '总结设置', icon: 'fa-solid fa-window-restore' },
         { id: 'logViewer', label: '日志查看器', icon: 'fa-regular fa-file-lines' },
     ];
     const API_SECTIONS = [
@@ -13515,6 +13515,23 @@
         const title = document.createElement('div');
         title.className = 'yzm-auto-summary-section-title';
         title.append(createIconNode('fa-solid fa-diagram-project', ''), document.createTextNode('总结联动'));
+        const help = document.createElement('div');
+        help.className = 'yzm-summary-link-help';
+        help.hidden = true;
+        help.textContent = '记忆插件默认由插件直接注入总结内容，日常使用无需开启下方联动。若你希望将总结交由「向量化」或「世界书」发送，再开启对应选项即可。';
+        const info = document.createElement('button');
+        info.type = 'button';
+        info.className = 'yzm-plugin-config-update-notice';
+        info.title = '总结联动说明';
+        info.setAttribute('aria-label', info.title);
+        info.setAttribute('aria-expanded', 'false');
+        info.appendChild(createIconNode('fa-solid fa-circle-info', ''));
+        info.addEventListener('click', (event) => {
+            event.stopPropagation();
+            help.hidden = !help.hidden;
+            info.setAttribute('aria-expanded', String(!help.hidden));
+        });
+        title.appendChild(info);
         const row = document.createElement('div');
         row.className = 'yzm-auto-summary-vector-row';
         const text = document.createElement('div');
@@ -13522,9 +13539,9 @@
         const label = document.createElement('strong');
         label.textContent = '总结后自动同步到向量化';
         const desc = document.createElement('span');
-        desc.textContent = '小总结和大总结完成后，都会覆盖同步当前会话的向量化书籍并重新向量化。';
+        desc.textContent = '小总结和大总结完成后，自动同步当前会话的总结内容到向量化书籍。';
         text.append(label, desc);
-        row.append(createAutoSummarySwitch(settings.autoVectorizeAfterHistory, 'autoVectorizeAfterHistory'), text, createIconButton('同步', 'fa-solid fa-rotate', 'yzm-api-button yzm-auto-summary-vector-button'));
+        row.append(createAutoSummarySwitch(settings.autoVectorizeAfterHistory, 'autoVectorizeAfterHistory'), text, createIconButton('手动同步到向量化', 'fa-solid fa-rotate', 'yzm-api-button yzm-auto-summary-vector-button'));
 
         const worldbookRow = document.createElement('div');
         worldbookRow.className = 'yzm-auto-summary-vector-row';
@@ -13533,11 +13550,11 @@
         const worldbookLabel = document.createElement('strong');
         worldbookLabel.textContent = '总结后自动同步到世界书';
         const worldbookDesc = document.createElement('span');
-        worldbookDesc.textContent = '小总结和大总结完成后，都会覆盖更新当前会话的酒馆世界书。';
+        worldbookDesc.textContent = '小总结和大总结完成后，自动同步当前会话的总结内容到世界书。';
         worldbookText.append(worldbookLabel, worldbookDesc);
-        worldbookRow.append(createAutoSummarySwitch(settings.autoSyncSummaryWorldbook, 'autoSyncSummaryWorldbook'), worldbookText, createIconButton('同步世界书', 'fa-solid fa-rotate', 'yzm-api-button yzm-auto-summary-worldbook-button'));
+        worldbookRow.append(createAutoSummarySwitch(settings.autoSyncSummaryWorldbook, 'autoSyncSummaryWorldbook'), worldbookText, createIconButton('手动同步到世界书', 'fa-solid fa-rotate', 'yzm-api-button yzm-auto-summary-worldbook-button'));
 
-        card.append(title, row, worldbookRow);
+        card.append(title, help, row, worldbookRow);
         return card;
     }
 
@@ -13611,7 +13628,7 @@
             window.alert(String(error?.message || error || '同步失败'));
         } finally {
             if (button) button.disabled = false;
-            if (label) label.textContent = previousLabel || '同步';
+            if (label) label.textContent = previousLabel || '手动同步到向量化';
         }
     }
 
@@ -13631,7 +13648,7 @@
             window.alert(String(error?.message || error || '世界书同步失败'));
         } finally {
             if (button) button.disabled = false;
-            if (label) label.textContent = previousLabel || '同步世界书';
+            if (label) label.textContent = previousLabel || '手动同步到世界书';
         }
     }
 

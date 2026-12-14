@@ -5813,6 +5813,7 @@
     max-width: 100%;
 }
 
+#yzm-memory-root .yzm-summary-link-help,
 #yzm-memory-root .yzm-story-director-config-help {
     grid-column: 1 / -1;
     padding: 8px 10px;
