@@ -16075,8 +16075,7 @@
         intro.textContent = '本次更新内容：';
         const list = document.createElement('ul');
         [
-            '【修复】向量检索和 Rerank 查询现在会应用黑白标签过滤，避免思维链等后台内容参与检索。',
-            '【修复】自动维护的总结、角色档案、物品追踪和世界设定向量书写入前会应用黑白标签过滤，避免思维链进入向量库。',
+            '【修复】启用标签白名单后，聊天正文被重复过滤，导致向量记忆无法召回和注入的问题。',
         ].forEach((text) => {
             const item = document.createElement('li');
             item.textContent = text;

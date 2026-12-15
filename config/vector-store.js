@@ -2376,10 +2376,8 @@
             }
             const settings = YuzukiMemory.EmbeddingClient.loadSettings();
             const rerankSettings = YuzukiMemory.RerankClient?.loadSettings?.() || { enabled: false };
-            const rawQuery = String(query || '').trim();
-            const sourceQuery = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
-                ? YuzukiMemory.TaskRunner.filterContentByTags(rawQuery).trim()
-                : rawQuery;
+            // 正文注入和剧情导演已逐楼过滤标签，拼接后的纯文本再过白名单会被清空。
+            const sourceQuery = String(query || '').trim();
             if (!sourceQuery) {
                 console.info('[yuzuki-Memory Vector] 搜索跳过：查询文本为空');
                 return [];

@@ -991,8 +991,26 @@ async function createRecallFixture(storageMode, rerankEnabled = false) {
             return Array.from(documents, (_, index) => (index + 1) / documents.length);
         },
     };
-    return { store, searches, reranks, getEmbeddingCalls: () => embeddingCalls };
+    return { sandbox, store, searches, reranks, getEmbeddingCalls: () => embeddingCalls };
 }
+
+test('vector search embeds whitelist output once and skips empty matches', async () => {
+    const { sandbox, store } = await createRecallFixture('local');
+    vm.runInContext(fs.readFileSync(new URL('../config/task-runner.js', import.meta.url), 'utf8'), sandbox);
+    const runner = sandbox.window.YuzukiMemory.TaskRunner;
+    const filter = runner.filterContentByTags;
+    runner.filterContentByTags = text => filter(text, { whitelist: ['content', 'globalTime'], blacklist: [] });
+    const inputs = [];
+    store.getEmbedding = async text => { inputs.push(text); return [1, 2, 3]; };
+    const query = runner.filterContentByTags('旁白<content>最新剧情</content><globalTime>清晨</globalTime>');
+    assert.match(query, /最新剧情/);
+    assert.match(query, /清晨/);
+    assert.doesNotMatch(query, /旁白|</);
+    await store.search(runner.filterContentByTags('后台文本'), ['ordinaryA']);
+    const results = await store.search(query, ['ordinaryA']);
+    assert.deepEqual(inputs, [query]);
+    assert.ok(results.length);
+});
 
 for (const storageMode of ['local', 'backend']) {
     for (const rerankEnabled of [false, true]) {

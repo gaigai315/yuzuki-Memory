@@ -745,14 +745,14 @@ test('embedding form saves and restores independent ordinary and summary recall 
     assert.equal(persisted.summaryRecallLimit, 6);
 });
 
-test('release metadata and update notice describe version 1.2.7', () => {
-    assert.equal(manifest.version, '1.2.7');
-    assert.match(indexSource, /const VERSION = '1\.2\.7';/);
+test('release metadata and update notice describe version 1.2.9', () => {
+    assert.equal(manifest.version, '1.2.9');
+    assert.match(indexSource, /const VERSION = '1\.2\.9';/);
 
     const noticeSource = getFunctionSource('openUpdateNoticeDialog');
     const items = noticeSource.match(/\[\s*([\s\S]*?)\]\s*\.forEach/)?.[1];
     assert.deepEqual(Array.from(items.matchAll(/'([^']+)'/g), (match) => match[1]), [
-        '【修复】剧情摘要较多时，进入聊天界面会短暂卡顿、无法立即滑动的问题。',
+        '【修复】启用标签白名单后，聊天正文被重复过滤，导致向量记忆无法召回和注入的问题。',
     ]);
 });
 
