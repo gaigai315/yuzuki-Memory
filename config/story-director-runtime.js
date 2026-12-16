@@ -1605,7 +1605,7 @@
 
     function filterDirectorChatContent(text = '') {
         const withoutMemoryTags = String(text || '').replace(MEMORY_TAG_PATTERN, '');
-        const filterByTags = YuzukiMemory.TaskRunner?.filterContentByTags;
+        const filterByTags = YuzukiMemory.TaskRunner?.filterChatContent;
         const filtered = typeof filterByTags === 'function'
             ? filterByTags(withoutMemoryTags)
             : withoutMemoryTags;

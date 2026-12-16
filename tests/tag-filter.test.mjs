@@ -25,15 +25,15 @@ test('tag filter help keeps its entry point, behavior, examples, and scoped styl
 
     assert.ok(uiSource.includes('黑名单会删除所列标签及标签内内容，保留标签外的裸文本'));
     assert.ok(uiSource.includes('白名单只保留所列标签包裹的整段内容'));
-    assert.ok(uiSource.includes('若嵌套在保留内容里面，则仍会保留'));
+    assert.ok(uiSource.includes('嵌套在保留内容中的其他标签也会保留'));
     assert.ok(uiSource.includes('黑白名单一起使用'));
     assert.ok(uiSource.includes('处理顺序固定为先按黑名单删除，再按白名单提取'));
-    assert.ok(uiSource.includes('若待删除标签位于白名单标签外，白名单本身就会丢弃它'));
+    assert.ok(uiSource.includes('建议将始终需要删除的标签加入黑名单'));
     assert.ok(uiSource.includes('只需保留剧情时间、状态栏和剧情正文'));
     assert.ok(uiSource.includes('思维链、行动选项、小剧场、摘要等不需要进入总结的文字，应优先加入黑名单剔除'));
-    assert.ok(uiSource.includes('正文是裸文本时，白名单必须留空'));
-    assert.ok(uiSource.includes('只有正文确实被 <content>...</content> 包裹时，才把 content 填入白名单'));
-    assert.ok(uiSource.includes('某楼缺少 content 标签时，会保留该楼清洗后的正文并继续应用黑名单'));
+    assert.ok(uiSource.includes('正文始终是裸文本时，建议留空白名单'));
+    assert.ok(uiSource.includes('填表、总结、向量检索和剧情导演均按楼判断'));
+    assert.ok(uiSource.includes('一个都没命中时，保留该楼清洗后的正文'));
     assert.equal(uiSource.includes('任一 Assistant 楼层缺少该标签时，填表或总结会停止并提示'), false);
     assert.ok(uiSource.includes('<thinking>内部推理</thinking>剧情正文<Memory>填表内容</Memory>'));
     assert.ok(uiSource.includes('<content>剧情正文</content><thinking>内部推理</thinking>'));
@@ -315,6 +315,7 @@ function createTagWhitelistGuardSandbox(chat, preset = { id: 'content-whitelist'
     vm.createContext(taskSandbox);
     vm.runInContext(source, taskSandbox, { filename: 'task-runner-tag-whitelist-guard.js' });
     return {
+        taskSandbox,
         memory,
         requests,
         state: {
@@ -324,6 +325,33 @@ function createTagWhitelistGuardSandbox(chat, preset = { id: 'content-whitelist'
         },
     };
 }
+
+test('vector queries use recent plain floors with content enabled and never restore excluded text', () => {
+    const chat = Array.from({ length: 4609 }, (_, i) => ({
+        is_user: i % 2 === 0, mes: i < 4 ? '<content>旧剧情</content>' : '剧情' + i,
+    }));
+    const preset = { id: 'mixed', whitelist: ['CoNtEnT', 'globalTime'], blacklist: ['thinking'] };
+    const { taskSandbox } = createTagWhitelistGuardSandbox(chat, preset);
+    const probe = fs.readFileSync(new URL('../config/request-probe.js', import.meta.url), 'utf8');
+    vm.runInContext(probe.replace('    installFetchProbe();', '    window.extract = extractSearchText;')
+        .replace('    installXhrProbe();', ''), taskSandbox);
+    const query = () => taskSandbox.window.extract({});
+    assert.equal(query(), '剧情4607\n剧情4608');
+    chat.splice(0, chat.length,
+        { is_user: false, mes: '忽略<content>正文</content>忽略' },
+        { is_user: true, mes: '<thinking>推理</thinking>行动<Memory>记录</Memory><tableEdit>更新</tableEdit>' },
+        { is_user: false, mes: '<thinking>仅推理</thinking>' },
+        { is_user: false, mes: '忽略<content></content>' });
+    assert.equal(query(), '正文\n行动');
+    chat.splice(0, chat.length,
+        { is_user: true, mes: '行动<thinking><globalTime>隐藏</globalTime></thinking>' },
+        { is_user: false, mes: '旁白<globalTime>清晨</globalTime>' });
+    assert.equal(query(), '行动\n清晨');
+    preset.whitelist = ['story', 'globalTime'];
+    assert.equal(query(), '行动\n清晨');
+    chat[1].mes = '普通剧情<thinking>推理</thinking>';
+    assert.equal(query(), '行动\n普通剧情');
+});
 
 test('content whitelist falls back to cleaned source floors for trace and summary when every floor lacks a boundary', async (t) => {
     const cases = [

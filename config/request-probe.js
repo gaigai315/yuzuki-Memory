@@ -833,8 +833,8 @@
             const roleKind = getMessageRoleKind(item);
             if (!roleKind) continue;
             const rawText = getMessageText(item).trim();
-            const text = typeof YuzukiMemory.TaskRunner?.filterContentByTags === 'function'
-                ? YuzukiMemory.TaskRunner.filterContentByTags(rawText).trim()
+            const text = typeof YuzukiMemory.TaskRunner?.filterChatContent === 'function'
+                ? YuzukiMemory.TaskRunner.filterChatContent(rawText)
                 : rawText;
             if (text) collected.unshift(text);
         }

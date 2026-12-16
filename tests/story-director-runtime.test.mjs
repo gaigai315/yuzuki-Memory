@@ -330,7 +330,7 @@ function createSandbox(options = {}) {
             createLlmRequestSnapshot: () => ({ mode: 'tavern', preset: null }),
             isForegroundGenerationBusy: () => false,
             isBackgroundWorkPending: () => false,
-            filterContentByTags(content) {
+            filterChatContent(content) {
                 const sourceText = String(content || '');
                 tagFilterCalls.push(sourceText);
                 return typeof options.tagFilter === 'function' ? options.tagFilter(sourceText) : sourceText;

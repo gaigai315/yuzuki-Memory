@@ -437,7 +437,7 @@
         return kept.join('');
     }
 
-    function filterContentByTags(content, preset = getActiveTagPreset()) {
+    function filterContentByTags(content, preset = getActiveTagPreset(), { keepUnmatched = false } = {}) {
         if (!content || !preset) return String(content || '');
         let result = String(content || '');
         const whitelist = normalizeTagList(preset.whitelist);
@@ -459,6 +459,8 @@
         });
 
         if (whitelist.length) {
+            // 黑名单清理后再判断。空标签也算命中，不能因此恢复标签外的文字。
+            if (keepUnmatched && !whitelist.some((tag) => hasTagBoundary(result, tag))) return result.trim();
             const extracted = [];
             whitelist.forEach((tag) => {
                 const boundaries = createTagBoundaryPatterns(tag);
@@ -680,6 +682,13 @@
         return !isDialogueFloorMessage(message);
     }
 
+    // 每楼独立判断白名单，兼容不同格式的正文。
+    function filterChatContent(text, preset = getActiveTagPreset()) {
+        const content = stripImages(stripMemoryTags(text)).replace(/<tableEdit>[\s\S]*?<\/tableEdit>/gi, '').trim();
+        if (!content) return '';
+        return filterContentByTags(content, preset, { keepUnmatched: true }).trim();
+    }
+
     function chatMessagesFromRange(start, end, options = {}) {
         const ctx = getContext();
         const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
@@ -689,37 +698,13 @@
         const from = Math.max(0, Math.min(Number(start) || 0, chat.length));
         const to = Math.max(from, Math.min(Number(end) || chat.length, chat.length));
         const tagPreset = options.tagPreset === false ? null : getActiveTagPreset();
-        const contentWhitelistEnabled = normalizeTagList(tagPreset?.whitelist)
-            .some((tag) => tag.toLowerCase() === 'content');
-        const sourceFloors = [];
-
+        const messages = [];
         chat.slice(from, to).forEach((message, offset) => {
             if (shouldSkipTaskRangeMessage(message, options)) return;
-            const content = stripImages(stripMemoryTags(getChatText(message)));
-            if (!content.trim()) return;
-            const role = String(message?.role || '').toLowerCase();
-            const isUser = message.is_user === true || role === 'user';
+            const content = filterChatContent(getChatText(message), tagPreset);
+            if (!content) return;
+            const isUser = message.is_user === true || String(message?.role || '').toLowerCase() === 'user';
             const floor = from + offset;
-            sourceFloors.push({ message, content, isUser, floor, hasContentBoundary: hasTagBoundary(content, 'content') });
-        });
-
-        const contentBoundaryFound = !contentWhitelistEnabled
-            || sourceFloors.some((source) => source.hasContentBoundary);
-        const missingContentFloors = contentWhitelistEnabled
-            ? sourceFloors.filter((source) => !source.hasContentBoundary).map((source) => source.floor)
-            : [];
-        // A preset may be changed between messages. If the configured content
-        // wrapper is absent, keep the original floor text and still apply the
-        // blacklist instead of dropping the floor or aborting the task.
-        const fallbackPreset = contentWhitelistEnabled
-            ? { ...tagPreset, whitelist: [] }
-            : tagPreset;
-        const messages = [];
-
-        sourceFloors.forEach(({ message, content: sourceContent, isUser, floor, hasContentBoundary }) => {
-            const preset = contentWhitelistEnabled && !hasContentBoundary ? fallbackPreset : tagPreset;
-            const content = filterContentByTags(sourceContent, preset);
-            if (!content.trim()) return;
             const name = message.name || (isUser ? userName : charName);
             messages.push({
                 role: isUser ? 'user' : 'assistant',
@@ -4764,6 +4749,7 @@ YYYY年MM月DD日,HH:mm-HH:mm [地点] 角色名 事件闭环描述
     YuzukiMemory.TaskRunner = Object.assign(YuzukiMemory.TaskRunner || {}, {
         appendTaskInstructions,
         filterContentByTags,
+        filterChatContent,
         validateTaskRangeTagFilter,
         runTrace,
         runSummary,
