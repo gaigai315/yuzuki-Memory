@@ -20,6 +20,8 @@
     const processedSignatures = new Set();
     const processedSignatureQueue = [];
     const pendingTimers = {};
+    let generation = null;
+    let backgroundDepth = 0;
 
     const DEFAULT_TABLES = [
         { id: 'plot_summary', name: '剧情摘要', icon: 'timeline', columns: ['#主线', '#支线'] },
@@ -1221,6 +1223,9 @@
 
     function isGenerationBusy() {
         const ctx = getContext();
+        const stream = ctx?.streamingProcessor;
+        if ((typeof stream?.isFinished === 'boolean' || typeof stream?.isStopped === 'boolean')
+            && !stream.isFinished && !stream.isStopped) return true;
         return window.is_send_press === true
             || window.isStreaming === true
             || window.isGenerating === true
@@ -1291,14 +1296,68 @@
         }
     }
 
-    function scheduleProcessMessage(floor, options = {}) {
-        const rawFloor = Number(floor);
-        const key = String(Number.isFinite(rawFloor) && rawFloor >= 0 ? Math.round(rawFloor) : 'latest');
-        window.clearTimeout(pendingTimers[key]);
-        pendingTimers[key] = window.setTimeout(() => {
+    function scheduleProcessMessage(floor) {
+        const chat = getContext()?.chat;
+        if (!Array.isArray(chat)) return;
+        const key = Number.isInteger(Number(floor)) && Number(floor) >= 0 ? Number(floor) : chat.length - 1;
+        const message = chat[key];
+        if (!isAssistantMessage(message)) return;
+        const swipe = Number(message.swipe_id ?? 0);
+        const session = YuzukiMemory.Storage?.getCurrentSessionId?.();
+        let signature = getMessageProcessSignature(message);
+        let retries = 0;
+        clearPendingMessage(key);
+        const check = () => {
             delete pendingTimers[key];
-            processMessage(floor, options);
-        }, Math.max(0, Math.round(Number(options.delay) || 500)));
+            if (getContext()?.chat !== chat || chat[key] !== message || Number(message.swipe_id ?? 0) !== swipe
+                || YuzukiMemory.Storage?.isSessionSwitching?.()
+                || session !== YuzukiMemory.Storage?.getCurrentSessionId?.()) return;
+            const next = getMessageProcessSignature(message);
+            if (generation || isGenerationBusy() || next !== signature) {
+                signature = next;
+                if (++retries <= 20) pendingTimers[key] = window.setTimeout(check, 250);
+                else console.info('[yuzuki-Memory Realtime] waiting for generation end timed out', { floor: key });
+                return;
+            }
+            const settings = YuzukiMemory.GlobalSettings?.get?.('yzm_memory_global_plugin_settings', {});
+            if (settings?.enableFilling === false || settings?.fillMode === 'batch') return;
+            processMessage(key);
+        };
+        pendingTimers[key] = window.setTimeout(check, 500);
+    }
+
+    function startGeneration(type, options, dryRun) {
+        if (dryRun === true || options?.dry_run || options?.dryRun || options?.isDryRun
+            || type === 'quiet' || type === 'impersonate') {
+            backgroundDepth++;
+            return;
+        }
+        const chat = getContext()?.chat;
+        if (!Array.isArray(chat)) return;
+        backgroundDepth = 0;
+        const last = chat[chat.length - 1];
+        generation = { chat, length: chat.length, last, signature: getMessageProcessSignature(last) };
+    }
+
+    function finishGeneration() {
+        if (backgroundDepth) {
+            backgroundDepth--;
+            return;
+        }
+        const start = generation;
+        generation = null;
+        const chat = getContext()?.chat;
+        if (!start || chat !== start.chat || chat.length < start.length) return;
+        // GENERATION_ENDED can carry the chat length, not a message index.
+        const last = chat[chat.length - 1];
+        if (!isAssistantMessage(last) || (last === start.last && getMessageProcessSignature(last) === start.signature)) return;
+        scheduleProcessMessage(chat.length - 1);
+    }
+
+    function resetPendingMessages() {
+        generation = null;
+        backgroundDepth = 0;
+        Object.keys(pendingTimers).forEach(clearPendingMessage);
     }
 
     function clearPendingMessage(floor) {
@@ -1321,6 +1380,14 @@
         const renderedHandler = (id) => scheduleProcessMessage(id);
         [
             [eventTypes?.CHARACTER_MESSAGE_RENDERED, renderedHandler],
+            // Slash commands can consume STARTED without ever emitting ENDED.
+            [eventTypes.GENERATION_AFTER_COMMANDS || eventTypes.GENERATION_STARTED, startGeneration],
+            [eventTypes.GENERATION_ENDED, finishGeneration],
+            [eventTypes.GENERATION_STOPPED, () => {
+                backgroundDepth = 0;
+                finishGeneration();
+            }],
+            [eventTypes.CHAT_CHANGED, resetPendingMessages],
         ].filter(([eventName]) => Boolean(eventName)).forEach(([eventName, handler]) => {
             if (typeof eventSource?.on === 'function') eventSource.on(eventName, handler);
         });

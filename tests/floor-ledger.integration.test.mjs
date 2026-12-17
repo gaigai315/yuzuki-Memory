@@ -118,12 +118,16 @@ const taskRunnerSource = fs.readFileSync(new URL('../config/task-runner.js', imp
 vm.runInThisContext(taskRunnerSource, { filename: 'task-runner.js' });
 timers.clear();
 
+function tickTimers() {
+    const batch = [...timers.entries()];
+    timers.clear();
+    batch.forEach(([, handler]) => handler());
+}
+
 function flushTimers() {
     let guard = 0;
     while (timers.size && guard < 20) {
-        const batch = [...timers.entries()];
-        timers.clear();
-        batch.forEach(([, handler]) => handler());
+        tickTimers();
         guard += 1;
     }
     assert.ok(guard < 20, 'scheduled work should settle');
@@ -167,6 +171,88 @@ function seedRecord(state, tableId, values) {
     state.records[tableId].push(record);
     return record;
 }
+
+test('render before completion waits for the stream and writes the stable reply once', () => {
+    storedState = window.YuzukiMemory.MemoryTagParser.createDefaultState();
+    chat = [userMessage('继续')];
+    eventSource.emit('generation_started', 'normal');
+    chat.push(assistantMemoryMessage('#角色档案\n[嬴政]|身份:未完成'));
+    eventSource.emit('character_message_rendered', 1);
+    tickTimers();
+    assert.equal(storedState.records.character_profile?.length || 0, 0);
+    context.streamingProcessor = { isFinished: false, isStopped: false };
+    eventSource.emit('generation_ended', chat.length);
+    tickTimers();
+    assert.equal(storedState.records.character_profile?.length || 0, 0);
+    context.streamingProcessor.isFinished = true;
+    chat[1].mes = chat[1].mes.replace('未完成', '秦王');
+    tickTimers();
+    assert.equal(storedState.records.character_profile?.length || 0, 0);
+    flushTimers();
+    delete context.streamingProcessor;
+    assert.equal(storedState.records.character_profile[0].values.身份, '秦王');
+    const entries = clone(storedState.floorLedger.activeEntries);
+    eventSource.emit('character_message_rendered', 1);
+    eventSource.emit('generation_ended', chat.length);
+    flushTimers();
+    assert.deepEqual(storedState.floorLedger.activeEntries, entries);
+});
+
+test('stop recovers a new reply without render and ignores unchanged history', () => {
+    storedState = window.YuzukiMemory.MemoryTagParser.createDefaultState();
+    chat = [assistantMemoryMessage('#角色档案\n[旧角色]|身份:旧')];
+    eventSource.emit('generation_started', 'normal');
+    eventSource.emit('generation_stopped');
+    flushTimers();
+    assert.equal(storedState.records.character_profile?.length || 0, 0);
+    eventSource.emit('generation_started', 'normal');
+    chat.push(assistantMemoryMessage('#角色档案\n[嬴政]|身份:秦王'));
+    eventSource.emit('generation_stopped');
+    eventSource.emit('generation_ended', chat.length);
+    flushTimers();
+    assert.equal(storedState.records.character_profile.length, 1);
+    assert.equal(storedState.records.character_profile[0].values.身份, '秦王');
+});
+
+test('quiet and dry runs do not recover history, disabled and batch modes skip realtime writes', () => {
+    storedState = window.YuzukiMemory.MemoryTagParser.createDefaultState();
+    chat = [userMessage('继续')];
+    const settings = window.YuzukiMemory.GlobalSettings;
+    const get = settings.get;
+    try {
+        for (const args of [['quiet'], ['normal', {}, true]]) {
+            eventSource.emit('generation_started', ...args);
+            chat.push(assistantMemoryMessage('#角色档案\n[旧角色]|身份:旧'));
+            eventSource.emit('generation_ended', chat.length);
+            flushTimers();
+        }
+        for (const config of [{ enableFilling: false }, { fillMode: 'batch' }]) {
+            settings.get = (key, fallback) => key === 'yzm_memory_global_plugin_settings' ? config : fallback;
+            eventSource.emit('generation_started', 'normal');
+            chat.push(assistantMemoryMessage('#角色档案\n[嬴政]|身份:秦王'));
+            eventSource.emit('character_message_rendered', chat.length - 1);
+            eventSource.emit('generation_ended', chat.length);
+            flushTimers();
+        }
+        assert.equal(storedState.records.character_profile?.length || 0, 0);
+    } finally {
+        settings.get = get;
+    }
+});
+
+test('pending realtime parse cannot follow a swipe or chat change', () => {
+    storedState = window.YuzukiMemory.MemoryTagParser.createDefaultState();
+    chat = [assistantMemoryMessage('#角色档案\n[旧角色]|身份:旧')];
+    eventSource.emit('character_message_rendered', 0);
+    chat[0].swipe_id = 1;
+    flushTimers();
+    assert.equal(storedState.records.character_profile?.length || 0, 0);
+    eventSource.emit('character_message_rendered', 0);
+    chat = [assistantMemoryMessage('#角色档案\n[新角色]|身份:新')];
+    eventSource.emit('chat_changed');
+    flushTimers();
+    assert.equal(storedState.records.character_profile?.length || 0, 0);
+});
 
 test('manual replay of floors 850-900 survives reconciliation with only the latest floor in the ledger', () => {
     const parser = window.YuzukiMemory.MemoryTagParser;
