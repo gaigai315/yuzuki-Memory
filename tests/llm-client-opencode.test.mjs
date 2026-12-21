@@ -92,6 +92,36 @@ function findHeader(headers, name) {
     return key ? headers[key] : undefined;
 }
 
+test('streaming accepts JSON and JSONL and diagnoses empty data without resending', async () => {
+    const preset = { provider: 'compatible', apiUrl: 'https://example.com/v1', model: 'test', stream: true };
+    const json = JSON.stringify({ choices: [{ message: { content: '正文', reasoning_content: 'hidden' } }] }, null, 2);
+    const lines = ['正', '文'].map(content => JSON.stringify({ choices: [{ delta: { content } }] })).join('\n');
+    for (const [body, error] of [
+        [json], [lines], ['', /未收到响应数据/],
+        ['data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n\ndata: [DONE]\n\n', /收到推理数据/],
+        [': ping\n\n', /未收到可用正文或结束标记/],
+        ['{"choices":[', /无法解析的 JSON/],
+    ]) {
+        let calls = 0;
+        const { client } = createClient(async () => {
+            calls++;
+            const bytes = new TextEncoder().encode(body);
+            return new Response(new ReadableStream({ start(controller) {
+                for (let i = 0; i < bytes.length; i += 3) controller.enqueue(bytes.slice(i, i + 3));
+                controller.close();
+            } }));
+        });
+        const result = await client.testCustomConnection(preset);
+        assert.equal(calls, 1);
+        if (error) {
+            assert.equal(result.success, false);
+            assert.match(result.error, error);
+            assert.match(result.error, /字节，事件/);
+            assert.doesNotMatch(result.error, /hidden|响应体为空/);
+        } else assert.equal(result.text, '正文');
+    }
+});
+
 test('custom connection tests follow preset streaming independently of Tavern', async () => {
     const liveSettings = { stream_openai: true };
     const sent = [];

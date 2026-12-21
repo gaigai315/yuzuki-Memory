@@ -1159,6 +1159,8 @@
     function createStreamCollector() {
         const state = {
             fullText: '',
+            events: 0,
+            reasoning: false,
             truncated: false,
             sawDone: false,
             sawTerminalEvent: false,
@@ -1175,7 +1177,11 @@
         };
         const accept = (payload = '', eventName = '') => {
             const jsonText = String(payload || '').trim();
-            if (!jsonText || /reasoning|thinking/i.test(eventName)) return;
+            if (!jsonText) return;
+            state.events++;
+            const reasoningEvent = /reasoning|thinking/i.test(eventName);
+            if (reasoningEvent || /"(?:reasoning\w*|thinking)"\s*:|"thought"\s*:\s*true|<(?:think|thinking|reasoning)>/i.test(jsonText)) state.reasoning = true;
+            if (reasoningEvent) return;
             if (jsonText === '[DONE]') {
                 state.sawDone = true;
                 return;
@@ -1183,9 +1189,9 @@
             if (String(eventName || '').toLowerCase() === 'error') {
                 throw new Error(jsonText);
             }
+            let parsed;
             try {
-                const parsed = JSON.parse(jsonText);
-                (Array.isArray(parsed) ? parsed : [parsed]).forEach(appendChunk);
+                parsed = JSON.parse(jsonText);
             } catch (error) {
                 if (/安全策略|内容被|unauthori|csrf|forbidden/i.test(String(error?.message || ''))) throw error;
                 const fallback = extractMalformedStreamText(jsonText);
@@ -1194,7 +1200,9 @@
                     return;
                 }
                 state.parseErrors.push(String(error?.message || '无法解析流事件'));
+                return;
             }
+            (Array.isArray(parsed) ? parsed : [parsed]).forEach(appendChunk);
         };
         const result = () => {
             const primaryText = stripThinking(state.fullText);
@@ -1202,6 +1210,8 @@
             const streamComplete = state.sawDone || state.sawTerminalEvent;
             return {
                 text: primaryText,
+                events: state.events,
+                reasoning: state.reasoning,
                 truncated: state.truncated,
                 reasoningFallback: false,
                 streamComplete,
@@ -1240,11 +1250,11 @@
         return { content: content || plainText };
     }
 
-    function formatResponseParseError(error, response, rawText = '') {
+    function formatResponseParseError(error, response, rawText) {
         const message = String(error?.message || error || '解析响应失败').trim();
         const status = response ? `HTTP ${response.status || '?'} ${response.statusText || ''}`.trim() : '';
         const body = String(rawText || '').trim();
-        const preview = body ? `\n\n响应体（完整）：\n${body}` : '\n\n响应体为空。';
+        const preview = rawText === undefined ? '' : body ? `\n\n响应体（完整）：\n${body}` : '\n\n响应体为空。';
         return [message, status, preview].filter(Boolean).join('\n');
     }
 
@@ -1282,6 +1292,8 @@
             try {
                 return await readStream(response.body, waitForStreamEnd);
             } catch (error) {
+                if (error?.name === 'AbortError') throw error;
+                console.warn('[yuzuki-Memory] 流式响应处理失败', error.message.split('\n').at(-1));
                 throw new Error(formatResponseParseError(error, response));
             }
         }
@@ -1299,7 +1311,7 @@
             ?? document.getElementById('stream_toggle')?.checked ?? false;
     }
 
-    async function openTavernEvents(body) {
+    async function openTavernEvents(body, observe) {
         if (!body.pipeThrough || typeof TransformStream === 'undefined') return null;
         try {
             // 使用基础解析器，避免后台任务受到酒馆平滑显示延时影响。
@@ -1308,6 +1320,10 @@
             if (!events.readable || !events.writable) return null;
             // 部分中转在最后一条数据后直接断开，补齐 SSE 事件边界。
             const endBoundary = new TransformStream({
+                transform(chunk, controller) {
+                    observe(chunk);
+                    controller.enqueue(chunk);
+                },
                 flush(controller) { controller.enqueue(new Uint8Array([10, 10])); },
             });
             return body.pipeThrough(endBoundary).pipeThrough(events);
@@ -1318,14 +1334,33 @@
     }
 
     async function readStream(body, waitForStreamEnd) {
-        const events = await openTavernEvents(body);
+        let bytes = 0;
+        let raw = '';
+        let inspectFormat = true;
+        let jsonBody = false;
+        const probe = new TextDecoder();
+        // 酒馆只分发 SSE 事件。仅为裸 JSON / JSONL 暂存同一份响应。
+        const observe = chunk => {
+            bytes += chunk.byteLength;
+            if (!inspectFormat) return;
+            raw += probe.decode(chunk, { stream: true });
+            if (jsonBody || !raw.trimStart()) return;
+            jsonBody = /^[\[{]/.test(raw.trimStart());
+            if (!jsonBody) {
+                inspectFormat = false;
+                raw = '';
+            }
+        };
+        const events = await openTavernEvents(body, observe);
         const reader = (events || body).getReader();
         const decoder = new TextDecoder('utf-8');
         const collector = createStreamCollector();
         const parser = createSseEventParser(collector.accept);
+        const stats = result => `接收 ${bytes} 字节，事件 ${result.events}，正文 ${result.text.length} 字符，结束标记 ${result.streamTermination}，检测到推理字段 ${result.reasoning ? '是' : '否'}`;
         try {
             while (true) {
                 const { done, value } = await reader.read();
+                if (!events && value) observe(value);
                 if (events) {
                     if (done) break;
                     const lines = value.data.split('\n');
@@ -1336,10 +1371,10 @@
                     }
                 } else if (done) {
                     const tail = `${value ? decoder.decode(value, { stream: true }) : ''}${decoder.decode()}`;
-                    parser.feed(tail, true);
+                    if (!inspectFormat) parser.feed(tail, true);
                     break;
                 } else {
-                    parser.feed(value ? decoder.decode(value, { stream: true }) : '', false);
+                    if (!inspectFormat) parser.feed(value ? decoder.decode(value, { stream: true }) : '', false);
                 }
                 if (collector.isComplete(waitForStreamEnd)) {
                     try {
@@ -1350,13 +1385,28 @@
                     break;
                 }
             }
+            if (inspectFormat && raw.trim()) {
+                const json = (raw + probe.decode()).trim();
+                const records = isCompleteStreamPayload(json) ? [json] : json.split(/\r?\n/).filter(line => line.trim());
+                if (!records.every(isCompleteStreamPayload)) throw new Error('收到不完整或无法解析的 JSON');
+                records.forEach(record => collector.accept(record));
+            }
+        } catch (error) {
+            if (error?.name === 'AbortError') throw error;
+            throw new Error(`流式读取或解析失败：${error.message}\n${stats(collector.result())}`);
         } finally {
             reader.releaseLock();
         }
         const parsed = collector.result();
         let text = parsed.text;
         if (parsed.truncated && text) text = appendTokenTruncationMarker(text, '流式响应');
-        if (!text) throw new Error('流式传输返回为空');
+        if (!text) {
+            const reason = !bytes ? '未收到响应数据' : parsed.parseError ? '流式事件解析失败'
+                : parsed.reasoning ? '收到推理数据，未提取到正文'
+                : !parsed.streamComplete ? '连接结束，未收到可用正文或结束标记'
+                : '响应已结束，未提取到正文';
+            throw new Error(`${reason}\n${stats(parsed)}`);
+        }
         return {
             success: true,
             text,
@@ -1706,8 +1756,7 @@
     }
 
     async function postDirectGenerate(config, messages, options = {}) {
-        const requestedStream = options.stream ?? config.stream;
-        const stream = options.forceNonStream === true ? false : requestedStream;
+        const stream = options.stream ?? config.stream;
         const directUrl = resolveDirectUrl(config);
         const headers = resolveUpstreamHeaders(config);
 
@@ -1734,16 +1783,6 @@
             const result = await parseGenerateResponse(response, stream === true || contentType.includes('text/event-stream'), options);
             return { ...result };
         } catch (error) {
-            if (stream && options.forceNonStream !== true && !options.signal?.aborted) {
-                const retryResult = await postDirectGenerate(config, messages, { ...options, stream: false, forceNonStream: true });
-                if (retryResult?.success) return { ...retryResult, fallback: 'direct-non-stream' };
-                return {
-                    success: false,
-                    error: `${formatError(error, '解析响应失败')}\n\n[非流式重试]\n${retryResult?.error || '请求失败'}`,
-                    status: response.status,
-                    statusText: response.statusText,
-                };
-            }
             return {
                 success: false,
                 error: formatError(error, '解析响应失败'),
@@ -1790,7 +1829,7 @@
 
     function shouldStopGenerationFallback(result) {
         const status = Number(result?.status);
-        return result?.aborted === true || status === 429 || status >= 500;
+        return result?.aborted === true || (status >= 200 && status < 300) || status === 429 || status >= 500;
     }
 
     async function tryProxyGeminiGenerate(config, messages, targetUrl, stream, options = {}) {
