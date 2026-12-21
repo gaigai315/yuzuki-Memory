@@ -118,8 +118,27 @@ test('streaming accepts JSON and JSONL and diagnoses empty data without resendin
             assert.match(result.error, error);
             assert.match(result.error, /字节，事件/);
             assert.doesNotMatch(result.error, /hidden|响应体为空/);
+            assert.equal(result.rawStreamResponse, body);
         } else assert.equal(result.text, '正文');
     }
+});
+
+test('empty stop waits for late content and distinguishes empty fields from filtered text', async () => {
+    const preset = { provider: 'compatible', apiUrl: 'https://example.com/v1', model: 'test', stream: true };
+    const stop = delta => 'data: ' + JSON.stringify({ choices: [{ delta, finish_reason: 'stop' }] }) + '\n\n';
+    const done = 'data: [DONE]\n\n';
+    const run = (...chunks) => createClient(async () => createStreamingResponse([...chunks, done])).client.testCustomConnection(preset);
+    const empty = await run(stop({ reasoning_content: null, content: '' }));
+    assert.match(empty.error, /delta.reasoning_content=0/);
+    assert.doesNotMatch(empty.error, /收到推理数据/);
+    const filtered = await run(stop({ content: '<think><Memory>private</Memory></think>', reasoning_content: 'secret' }));
+    assert.match(filtered.error, /推理字段累计 6 字符，正文过滤前 [1-9]\d* 字符，过滤后 0/);
+    assert.match(filtered.error, /过滤前含 <Memory>：是/);
+    assert.doesNotMatch(filtered.error, /private|secret/);
+    assert.match(filtered.rawStreamResponse, /private.*secret/);
+    const late = await run(stop({ reasoning_content: 'secret' }), 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n');
+    assert.equal(late.text, 'OK');
+    assert.equal(late.rawStreamResponse, undefined);
 });
 
 test('custom connection tests follow preset streaming independently of Tavern', async () => {

@@ -1160,14 +1160,49 @@
         const state = {
             fullText: '',
             events: 0,
-            reasoning: false,
+            reasoningChars: 0,
+            fields: new Map(),
             truncated: false,
             sawDone: false,
             sawTerminalEvent: false,
             finishReason: '',
             parseErrors: [],
         };
+        // 仅保留已知字段名和长度，不把原始推理或聊天内容复制到错误日志。
+        const measure = (name, value, reasoning = false) => {
+            if (value === undefined) return;
+            const length = normalizeStreamTextValue(value).length;
+            state.fields.set(name, (state.fields.get(name) || 0) + length);
+            if (reasoning) state.reasoningChars += length;
+        };
         const appendChunk = (chunk) => {
+            const root = chunk?.data ?? chunk;
+            const choice = root?.choices?.[0];
+            for (const key of ['delta', 'message']) {
+                const part = choice?.[key];
+                if (!part) continue;
+                measure(key + '.content', part.content);
+                for (const field of ['reasoning_content', 'reasoning', 'reasoning_details', 'thinking']) {
+                    measure(key + '.' + field, part[field], true);
+                }
+                if (Array.isArray(part.content)) {
+                    for (const block of part.content) {
+                        if (block?.thought === true || /thinking|reasoning/i.test(block?.type)) {
+                            measure(key + '.content.thought', block.text ?? block.thinking, true);
+                        }
+                    }
+                }
+            }
+            measure('choice.text', choice?.text);
+            measure('refusal', choice?.delta?.refusal ?? choice?.message?.refusal);
+            const parts = root?.candidates?.[0]?.content?.parts;
+            if (Array.isArray(parts)) for (const part of parts) {
+                const thought = part?.thought === true;
+                measure(thought ? 'parts.thought' : 'parts.text', part?.text, thought);
+            }
+            if (/thinking|reasoning/i.test(chunk?.type ?? '') || /thinking|reasoning/i.test(chunk?.delta?.type ?? '')) {
+                measure('thinking.delta', chunk.delta?.thinking ?? chunk.delta?.text ?? chunk.delta, true);
+            }
             const { content, contentMode, finishReason, terminal, error } = extractStreamContent(chunk);
             if (error) throw new Error(error);
             if (finishReason) state.finishReason = String(finishReason);
@@ -1180,8 +1215,15 @@
             if (!jsonText) return;
             state.events++;
             const reasoningEvent = /reasoning|thinking/i.test(eventName);
-            if (reasoningEvent || /"(?:reasoning\w*|thinking)"\s*:|"thought"\s*:\s*true|<(?:think|thinking|reasoning)>/i.test(jsonText)) state.reasoning = true;
-            if (reasoningEvent) return;
+            if (reasoningEvent) {
+                try {
+                    const event = JSON.parse(jsonText);
+                    measure('reasoning.event', event?.delta ?? event?.text ?? event?.reasoning ?? event, true);
+                } catch {
+                    measure('reasoning.event', jsonText, true);
+                }
+                return;
+            }
             if (jsonText === '[DONE]') {
                 state.sawDone = true;
                 return;
@@ -1211,7 +1253,11 @@
             return {
                 text: primaryText,
                 events: state.events,
-                reasoning: state.reasoning,
+                reasoningChars: state.reasoningChars,
+                rawChars: state.fullText.length,
+                memoryTag: /<Memory\b/i.test(state.fullText),
+                fields: Array.from(state.fields, ([name, length]) => name + '=' + length).join('，'),
+                finishReason: state.finishReason,
                 truncated: state.truncated,
                 reasoningFallback: false,
                 streamComplete,
@@ -1289,12 +1335,19 @@
 
     async function parseGenerateResponse(response, stream = false, { waitForStreamEnd = false } = {}) {
         if (response.body && stream) {
+            const chunks = [];
             try {
-                return await readStream(response.body, waitForStreamEnd);
+                return await readStream(response.body, waitForStreamEnd, chunks);
             } catch (error) {
                 if (error?.name === 'AbortError') throw error;
                 console.warn('[yuzuki-Memory] 流式响应处理失败', error.message.split('\n').at(-1));
-                throw new Error(formatResponseParseError(error, response));
+                return {
+                    success: false,
+                    status: response.status,
+                    statusText: response.statusText,
+                    error: formatResponseParseError(error, response),
+                    rawStreamResponse: chunks.join(''),
+                };
             }
         }
 
@@ -1333,17 +1386,19 @@
         }
     }
 
-    async function readStream(body, waitForStreamEnd) {
+    async function readStream(body, waitForStreamEnd, chunks) {
         let bytes = 0;
         let raw = '';
         let inspectFormat = true;
         let jsonBody = false;
         const probe = new TextDecoder();
-        // 酒馆只分发 SSE 事件。仅为裸 JSON / JSONL 暂存同一份响应。
+        // 仅在解析失败时把收到的响应交给批次弹窗，与日志和任务正文分开。
         const observe = chunk => {
             bytes += chunk.byteLength;
+            const decoded = probe.decode(chunk, { stream: true });
+            chunks.push(decoded);
             if (!inspectFormat) return;
-            raw += probe.decode(chunk, { stream: true });
+            raw += decoded;
             if (jsonBody || !raw.trimStart()) return;
             jsonBody = /^[\[{]/.test(raw.trimStart());
             if (!jsonBody) {
@@ -1356,7 +1411,15 @@
         const decoder = new TextDecoder('utf-8');
         const collector = createStreamCollector();
         const parser = createSseEventParser(collector.accept);
-        const stats = result => `接收 ${bytes} 字节，事件 ${result.events}，正文 ${result.text.length} 字符，结束标记 ${result.streamTermination}，检测到推理字段 ${result.reasoning ? '是' : '否'}`;
+        let tailTimer;
+        let waitingForTail = false;
+        let timedOut = false;
+        const stats = result => [
+            `接收 ${bytes} 字节，事件 ${result.events}，结束标记 ${result.streamTermination}`,
+            `finish_reason=${result.finishReason || '无'}，尾部等待超时：${timedOut ? '是' : '否'}`,
+            `推理字段累计 ${result.reasoningChars} 字符，正文过滤前 ${result.rawChars} 字符，过滤后 ${result.text.length} 字符`,
+            `过滤前含 <Memory>：${result.memoryTag ? '是' : '否'}，字段累计字符数：${result.fields || '未识别'}`,
+        ].join('；');
         try {
             while (true) {
                 const { done, value } = await reader.read();
@@ -1375,6 +1438,18 @@
                     break;
                 } else {
                     if (!inspectFormat) parser.feed(value ? decoder.decode(value, { stream: true }) : '', false);
+                }
+                if (!waitForStreamEnd && collector.isComplete(false) && !collector.isComplete(true)
+                    && (waitingForTail || !collector.result().text)) {
+                    // 空正文 stop 后仍可能有延迟分片。固定上限，不因心跳延长。
+                    if (!waitingForTail) {
+                        waitingForTail = true;
+                        tailTimer = window.setTimeout(() => {
+                            timedOut = true;
+                            void reader.cancel('empty terminal event timeout').catch(() => {});
+                        }, 3000);
+                    }
+                    continue;
                 }
                 if (collector.isComplete(waitForStreamEnd)) {
                     try {
@@ -1395,14 +1470,18 @@
             if (error?.name === 'AbortError') throw error;
             throw new Error(`流式读取或解析失败：${error.message}\n${stats(collector.result())}`);
         } finally {
+            chunks.push(probe.decode());
+            if (tailTimer !== undefined) window.clearTimeout(tailTimer);
             reader.releaseLock();
         }
         const parsed = collector.result();
         let text = parsed.text;
+        if (timedOut && text) throw new Error(`尾部正文未确认完整，已停止写入\n${stats(parsed)}`);
         if (parsed.truncated && text) text = appendTokenTruncationMarker(text, '流式响应');
         if (!text) {
             const reason = !bytes ? '未收到响应数据' : parsed.parseError ? '流式事件解析失败'
-                : parsed.reasoning ? '收到推理数据，未提取到正文'
+                : parsed.rawChars ? '正文经思考标签过滤和去除首尾空白后为空'
+                : parsed.reasoningChars ? '收到推理数据，未提取到正文'
                 : !parsed.streamComplete ? '连接结束，未收到可用正文或结束标记'
                 : '响应已结束，未提取到正文';
             throw new Error(`${reason}\n${stats(parsed)}`);

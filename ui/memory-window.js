@@ -8897,6 +8897,9 @@
             preview.className = 'yzm-task-result-preview';
             preview.readOnly = true;
             preview.value = String(options.error || '未知错误');
+            if (options.rawStreamResponse) {
+                preview.value += '\n\n已接收的原始响应（可能含推理内容，分享前请检查）\n' + options.rawStreamResponse;
+            }
             preparePluginTextControl(preview);
 
             const actions = document.createElement('div');
@@ -9232,6 +9235,7 @@
                         start: batch.start,
                         end: batch.end,
                         error: result?.error,
+                        rawStreamResponse: result?.rawStreamResponse,
                     });
                     if (choice === 'retry') {
                         if (!await waitForTaskBuffer('等待后重试当前批次', 5)) break;
