@@ -92,6 +92,59 @@ function findHeader(headers, name) {
     return key ? headers[key] : undefined;
 }
 
+test('custom connection tests follow preset streaming independently of Tavern', async () => {
+    const liveSettings = { stream_openai: true };
+    const sent = [];
+    const { client } = createClient(async (url, init) => {
+        const { stream } = JSON.parse(init.body);
+        sent.push(stream);
+        return stream ? createStreamingResponse(['data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n'])
+            : createResponse({ choices: [{ message: { content: 'OK' } }] });
+    }, { liveSettings });
+    const preset = { provider: 'compatible', apiUrl: 'https://example.com/v1', model: 'test' };
+    await client.testCustomConnection({ ...preset, stream: false });
+    liveSettings.stream_openai = false;
+    await client.testCustomConnection({ ...preset, stream: true });
+    assert.deepEqual(sent, [false, true]);
+});
+
+test('memory requests follow live Tavern reasoning settings and only return final text', async () => {
+    const liveSettings = { show_thoughts: true, chat_completion_source: 'custom', custom_model: 'test' };
+    const sent = [];
+    const parts = [{ thought: true, text: 'private' }, { text: 'answer' }];
+    let response;
+    const { client } = createClient(async (url, init) => {
+        if (url === '/api/settings/get') return createResponse({ settings: { oai_settings: liveSettings } });
+        sent.push(JSON.parse(init.body).include_reasoning);
+        return response;
+    }, { liveSettings });
+    const messages = [{ role: 'user', content: 'test' }];
+    const preset = { provider: 'compatible', apiUrl: 'https://example.com/v1', model: 'test', stream: true };
+    response = createStreamingResponse([
+        ': ping\n\n',
+        'data: {"choices":[{"delta":{"reasoning_content":"private","reasoning":"private"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"<thi"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"nk>private</think>"}}]}\n\n',
+        'data: ' + JSON.stringify({ candidates: [{ content: { parts } }] }) + '\n\n',
+        'data: [DONE]\n\n',
+    ]);
+    assert.equal((await client.generateWithCustom(preset, messages)).text, 'answer');
+    liveSettings.show_thoughts = false;
+    response = createResponse({ candidates: [{ content: { parts } }] });
+    assert.equal((await client.generateWithTavern(messages, { stream: false })).text, 'answer');
+    assert.deepEqual(sent, [true, false]);
+    liveSettings.show_thoughts = true;
+    for (const stream of [true, false]) {
+        response = stream ? createStreamingResponse([
+            'data: {"choices":[{"delta":{"reasoning_content":"private","content":"<think>unfinished"}}]}\n\n',
+            'data: [DONE]\n\n',
+        ]) : createResponse({ choices: [{ message: { reasoning_content: 'private' } }] });
+        const result = await client.generateWithTavern(messages, { stream });
+        assert.equal(result.success, false);
+        assert.ok(!result.text);
+    }
+});
+
 const openCodeConfig = {
     provider: 'opencode_go',
     baseUrl: 'https://opencode.ai/zen/go/v1',

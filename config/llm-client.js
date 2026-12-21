@@ -177,7 +177,14 @@
     }
 
     function stripThinking(text = '') {
-        return String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^[\s\S]*?<\/think>/i, '').trim();
+        return String(text || '')
+            .replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+            .replace(/^[\s\S]*?<\/(?:think|thinking|reasoning)\s*>/i, '').trim();
+    }
+
+    function requestReasoning(settings = {}) {
+        return (getLiveTavernChatCompletionSettings()?.show_thoughts
+            ?? settings.oai_settings?.show_thoughts ?? settings.show_thoughts) === true;
     }
 
     function appendTokenTruncationMarker(text = '', source = 'API') {
@@ -930,7 +937,7 @@
         const content = stripThinking([
             normalizeStreamTextValue(choiceMessage?.content),
             ...claudeBlocks.filter((block) => block?.type === 'text').map((block) => String(block.text || '')),
-            ...geminiParts.map((part) => String(part?.text || '')),
+            ...geminiParts.map(normalizeStreamTextValue),
             normalizeStreamTextValue(root?.text || root?.output_text || root?.response || ''),
         ].filter(Boolean).join('\n').trim());
         if (!toolCalls.length && !content) throw new Error('Agent API 未返回文本或工具调用');
@@ -946,9 +953,10 @@
         if (typeof value === 'string') return value;
         if (typeof value === 'number') return String(value);
         if (Array.isArray(value)) {
-            return value.map((part) => normalizeStreamTextValue(part?.text ?? part?.content ?? part)).join('');
+            return value.map(normalizeStreamTextValue).join('');
         }
         if (value && typeof value === 'object') {
+            if (value.thought === true || /^(?:thinking|redacted_thinking|reasoning|reasoning_content|reasoning_text)$/i.test(value.type)) return '';
             return normalizeStreamTextValue(value.text ?? value.content ?? '');
         }
         return '';
@@ -956,7 +964,7 @@
 
     function extractStreamContent(chunk) {
         if (!chunk || typeof chunk !== 'object') {
-            return { content: '', contentMode: 'delta', reasoning: '', reasoningMode: 'delta', finishReason: '', terminal: false, error: '' };
+            return { content: '', contentMode: 'delta', finishReason: '', terminal: false, error: '' };
         }
         const error = chunk.error?.message || (typeof chunk.error === 'string' ? chunk.error : '') || '';
         const choice = chunk.choices?.[0] || chunk.data?.choices?.[0] || null;
@@ -969,37 +977,30 @@
             return {
                 content: '',
                 contentMode: 'delta',
-                reasoning: '',
-                reasoningMode: 'delta',
+
                 finishReason,
                 terminal: true,
                 error: `内容被安全策略拦截 (${finishReason})`,
             };
         }
 
-        const contentCandidates = [
+        const contentCandidates = /reasoning|thinking/i.test(chunk.type || '') ? [] : [
             { value: choice?.delta?.content, mode: 'delta' },
             { value: choice?.message?.content, mode: 'snapshot' },
             { value: choice?.text, mode: 'delta' },
             { value: chunk.candidates?.[0]?.content?.parts, mode: 'delta' },
             { value: chunk.data?.candidates?.[0]?.content?.parts, mode: 'delta' },
-            { value: typeof chunk.delta === 'string' ? chunk.delta : chunk.delta?.text, mode: 'delta' },
-            { value: chunk.content_block?.text, mode: 'delta' },
+            { value: chunk.delta, mode: 'delta' },
+            { value: chunk.content_block, mode: 'delta' },
             { value: chunk.response?.output_text, mode: 'snapshot' },
         ];
-        const reasoningCandidates = [
-            { value: choice?.delta?.reasoning_content, mode: 'delta' },
-            { value: choice?.message?.reasoning_content, mode: 'snapshot' },
-        ];
         const contentEntry = contentCandidates.find((entry) => normalizeStreamTextValue(entry.value));
-        const reasoningEntry = reasoningCandidates.find((entry) => normalizeStreamTextValue(entry.value));
+
         const responseType = String(chunk.type || '').trim().toLowerCase();
         const terminal = !!finishReason || ['message_stop', 'response.completed', 'response.done', 'done'].includes(responseType);
         return {
             content: normalizeStreamTextValue(contentEntry?.value),
             contentMode: contentEntry?.mode || 'delta',
-            reasoning: normalizeStreamTextValue(reasoningEntry?.value),
-            reasoningMode: reasoningEntry?.mode || 'delta',
             finishReason,
             terminal,
             error,
@@ -1042,41 +1043,25 @@
         if (['SAFETY', 'RECITATION', 'safety'].includes(finishReason) && !data?.candidates?.[0]?.content) {
             throw new Error(`内容被安全策略拦截 (${finishReason})`);
         }
-        const maybeArrayContent = data?.choices?.[0]?.message?.content;
-        const normalizedArrayContent = Array.isArray(maybeArrayContent)
-            ? maybeArrayContent.map((part) => String(part?.text || part?.content || '')).join('')
-            : '';
-        const geminiPartsText = Array.isArray(data?.candidates?.[0]?.content?.parts)
-            ? data.candidates[0].content.parts.map((part) => String(part?.text || '')).join('')
-            : '';
-        const primaryContent = stripThinking(
-            normalizedArrayContent
-            || data?.choices?.[0]?.message?.content
+        const content = stripThinking(
+            normalizeStreamTextValue(data?.choices?.[0]?.message?.content)
             || data?.choices?.[0]?.text
-            || data?.data?.choices?.[0]?.message?.content
+            || normalizeStreamTextValue(data?.data?.choices?.[0]?.message?.content)
             || data?.data?.choices?.[0]?.text
-            || geminiPartsText
-            || data?.content?.[0]?.text
+            || normalizeStreamTextValue(data?.candidates?.[0]?.content?.parts ?? data?.data?.candidates?.[0]?.content?.parts)
+            || normalizeStreamTextValue(data?.content)
             || data?.results?.[0]?.text
             || data?.text
             || data?.output_text
             || data?.response
             || ''
         );
-        const reasoningContent = stripThinking(
-            data?.choices?.[0]?.message?.reasoning_content
-            || data?.choices?.[0]?.delta?.reasoning_content
-            || data?.data?.choices?.[0]?.message?.reasoning_content
-            || data?.data?.choices?.[0]?.delta?.reasoning_content
-            || ''
-        );
-        const content = primaryContent || reasoningContent;
         if (!content) throw new Error('API 返回内容为空');
         return {
             success: true,
             text: isTokenLimitFinishReason(finishReason) ? appendTokenTruncationMarker(content, '非流式响应') : content,
             truncated: isTokenLimitFinishReason(finishReason),
-            reasoningFallback: !primaryContent && !!reasoningContent,
+            reasoningFallback: false,
         };
     }
 
@@ -1174,7 +1159,6 @@
     function createStreamCollector() {
         const state = {
             fullText: '',
-            fullReasoning: '',
             truncated: false,
             sawDone: false,
             sawTerminalEvent: false,
@@ -1182,17 +1166,16 @@
             parseErrors: [],
         };
         const appendChunk = (chunk) => {
-            const { content, contentMode, reasoning, reasoningMode, finishReason, terminal, error } = extractStreamContent(chunk);
+            const { content, contentMode, finishReason, terminal, error } = extractStreamContent(chunk);
             if (error) throw new Error(error);
             if (finishReason) state.finishReason = String(finishReason);
             if (isTokenLimitFinishReason(finishReason)) state.truncated = true;
             if (terminal) state.sawTerminalEvent = true;
             state.fullText = mergeStreamText(state.fullText, content, contentMode);
-            state.fullReasoning = mergeStreamText(state.fullReasoning, reasoning, reasoningMode);
         };
         const accept = (payload = '', eventName = '') => {
             const jsonText = String(payload || '').trim();
-            if (!jsonText) return;
+            if (!jsonText || /reasoning|thinking/i.test(eventName)) return;
             if (jsonText === '[DONE]') {
                 state.sawDone = true;
                 return;
@@ -1206,9 +1189,8 @@
             } catch (error) {
                 if (/安全策略|内容被|unauthori|csrf|forbidden/i.test(String(error?.message || ''))) throw error;
                 const fallback = extractMalformedStreamText(jsonText);
-                if (fallback.content || fallback.reasoning) {
+                if (fallback.content) {
                     state.fullText = mergeStreamText(state.fullText, fallback.content, 'delta');
-                    state.fullReasoning = mergeStreamText(state.fullReasoning, fallback.reasoning, 'delta');
                     return;
                 }
                 state.parseErrors.push(String(error?.message || '无法解析流事件'));
@@ -1216,12 +1198,12 @@
         };
         const result = () => {
             const primaryText = stripThinking(state.fullText);
-            const reasoningText = stripThinking(state.fullReasoning);
+
             const streamComplete = state.sawDone || state.sawTerminalEvent;
             return {
-                text: primaryText || reasoningText,
+                text: primaryText,
                 truncated: state.truncated,
-                reasoningFallback: !primaryText && !!reasoningText,
+                reasoningFallback: false,
                 streamComplete,
                 streamTermination: state.sawDone ? 'done' : (state.finishReason || (state.sawTerminalEvent ? 'terminal-event' : 'eof')),
                 parseError: state.parseErrors[0] || '',
@@ -1252,10 +1234,10 @@
             }
         };
 
+        if (/"(?:reasoning[^"]*|thinking|thought)"\s*:|"(?:reasoning|thinking)"/i.test(raw)) return { content: '' };
         const content = readJsonStringField('content') || readJsonStringField('text');
-        const reasoning = readJsonStringField('reasoning_content');
-        const plainText = !content && !reasoning && !/^[{[]/.test(raw) ? raw : '';
-        return { content: content || plainText, reasoning };
+        const plainText = !content && !/^[{[]/.test(raw) ? raw : '';
+        return { content: content || plainText };
     }
 
     function formatResponseParseError(error, response, rawText = '') {
@@ -1312,20 +1294,53 @@
         }
     }
 
+    function isTavernStreamingEnabled() {
+        return getLiveTavernChatCompletionSettings()?.stream_openai
+            ?? document.getElementById('stream_toggle')?.checked ?? false;
+    }
+
+    async function openTavernEvents(body) {
+        if (!body.pipeThrough || typeof TransformStream === 'undefined') return null;
+        try {
+            // 使用基础解析器，避免后台任务受到酒馆平滑显示延时影响。
+            const { default: EventSourceStream } = await import('/scripts/sse-stream.js');
+            const events = new EventSourceStream();
+            if (!events.readable || !events.writable) return null;
+            // 部分中转在最后一条数据后直接断开，补齐 SSE 事件边界。
+            const endBoundary = new TransformStream({
+                flush(controller) { controller.enqueue(new Uint8Array([10, 10])); },
+            });
+            return body.pipeThrough(endBoundary).pipeThrough(events);
+        } catch (error) {
+            if (body.locked) throw error;
+            return null;
+        }
+    }
+
     async function readStream(body, waitForStreamEnd) {
-        const reader = body.getReader();
+        const events = await openTavernEvents(body);
+        const reader = (events || body).getReader();
         const decoder = new TextDecoder('utf-8');
         const collector = createStreamCollector();
         const parser = createSseEventParser(collector.accept);
         try {
             while (true) {
                 const { done, value } = await reader.read();
-                if (done) {
+                if (events) {
+                    if (done) break;
+                    const lines = value.data.split('\n');
+                    if (lines.length > 1 && lines.every(isCompleteStreamPayload)) {
+                        for (const line of lines) collector.accept(line, value.type);
+                    } else {
+                        collector.accept(value.data, value.type);
+                    }
+                } else if (done) {
                     const tail = `${value ? decoder.decode(value, { stream: true }) : ''}${decoder.decode()}`;
                     parser.feed(tail, true);
                     break;
+                } else {
+                    parser.feed(value ? decoder.decode(value, { stream: true }) : '', false);
                 }
-                parser.feed(value ? decoder.decode(value, { stream: true }) : '', false);
                 if (collector.isComplete(waitForStreamEnd)) {
                     try {
                         await reader.cancel?.('stream terminal event received');
@@ -1370,6 +1385,7 @@
             if (config.presencePenalty !== undefined) payload.presence_penalty = config.presencePenalty;
             if (config.topP !== undefined) payload.top_p = config.topP;
             if (config.model) payload.model = config.model;
+            payload.include_reasoning = requestReasoning(settings);
             if (options.yzmMemoryTask) payload.tool_choice = 'none';
             if (config.reverseProxy) {
                 payload.reverse_proxy = config.reverseProxy;
@@ -1411,7 +1427,7 @@
             }
 
             const contentType = response.headers.get('content-type') || '';
-            const result = await parseGenerateResponse(response, payload.stream === true || contentType.includes('text/event-stream'));
+            const result = await parseGenerateResponse(response, payload.stream === true || contentType.includes('text/event-stream'), options);
             return { ...result, config };
         } catch (error) {
             if (options.signal?.aborted || error?.name === 'AbortError') return { success: false, error: '已中断发送', aborted: true };
@@ -1420,9 +1436,8 @@
     }
 
     async function postTavernGenerate(payload, options = {}) {
-        const requestPayload = options.yzmMemoryTask
-            ? { ...payload, tool_choice: 'none' }
-            : payload;
+        const requestPayload = { ...payload, include_reasoning: requestReasoning() };
+        if (options.yzmMemoryTask) requestPayload.tool_choice = 'none';
         const send = async (forceRefresh = false) => fetch('/api/backends/chat-completions/generate', {
             method: 'POST',
             headers: await getJsonHeaders({ forceRefresh }),
@@ -1766,7 +1781,7 @@
         };
         if (String(config.model || '').toLowerCase().includes('thinking')) {
             payload.thinkingConfig = {
-                includeThoughts: true,
+                includeThoughts: requestReasoning(),
                 thinkingBudget: 4096,
             };
         }
@@ -2084,14 +2099,14 @@
         return generateWithTavern([
             { role: 'system', content: '你是一个用于连通性测试的助手。' },
             { role: 'user', content: '请只回复“OK”。' },
-        ], { stream: true });
+        ], { stream: isTavernStreamingEnabled() });
     }
 
     async function testCustomConnection(config) {
         return generateWithCustom(config, [
             { role: 'system', content: '你是一个用于连通性测试的助手。' },
             { role: 'user', content: '请只回复“OK”。' },
-        ], { stream: config?.stream !== false });
+        ], { stream: config?.stream === true });
     }
 
     YuzukiMemory.LlmClient = Object.assign(YuzukiMemory.LlmClient || {}, {
@@ -2104,6 +2119,7 @@
         validateExtraBody,
         isOfficialOpenCodeGoUrl,
         getTavernStatus,
+        isTavernStreamingEnabled,
         generateWithTavern,
         generateWithCustom,
         requestAgentWithTavern,

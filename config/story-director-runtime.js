@@ -2111,11 +2111,10 @@
         });
     }
 
-    async function requestAgentTurn(snapshot, messages, tools, signal, turn) {
-        const useStreamingCustomApi = snapshot?.mode === 'custom' && snapshot?.preset?.stream === true;
+    async function requestAgentTurn(snapshot, messages, tools, signal, turn, stream) {
         const options = {
             signal,
-            stream: useStreamingCustomApi,
+            stream,
             waitForStreamEnd: turn === 1,
             yzmMemoryInternalApi: true,
             yzmMemoryTask: true,
@@ -2124,11 +2123,10 @@
         };
         if (snapshot?.mode === 'custom') {
             if (!snapshot.preset) return { success: false, error: '剧情导演未找到可用的独立 API 预设。' };
-            if (useStreamingCustomApi) {
-                return YuzukiMemory.LlmClient?.generateWithCustom?.(snapshot.preset, messages, options);
-            }
+            if (stream) return YuzukiMemory.LlmClient.generateWithCustom(snapshot.preset, messages, options);
             return YuzukiMemory.LlmClient?.requestAgentWithCustom?.(snapshot.preset, messages, tools, options);
         }
+        if (stream) return YuzukiMemory.LlmClient.generateWithTavern(messages, options);
         return YuzukiMemory.LlmClient?.requestAgentWithTavern?.(messages, tools, options);
     }
 
@@ -2223,12 +2221,15 @@
             }
             assertActive();
             const snapshot = YuzukiMemory.TaskRunner?.createLlmRequestSnapshot?.('storyDirector') || { mode: 'tavern', preset: null };
+            const stream = snapshot.mode === 'custom'
+                ? snapshot.preset?.stream === true
+                : YuzukiMemory.LlmClient?.isTavernStreamingEnabled?.() ?? false;
             const tools = [];
             const requestPass = async (messages, turn) => {
                 assertActive();
                 captureDirectorRequest(snapshot, messages, tools, turn, sessionId);
                 const result = await waitForDirectorWork(
-                    () => requestAgentTurn(snapshot, messages, tools, controller.signal, turn), controller.signal,
+                    () => requestAgentTurn(snapshot, messages, tools, controller.signal, turn, stream), controller.signal,
                 );
                 assertActive();
                 if (result?.aborted) throw new DOMException('Aborted', 'AbortError');

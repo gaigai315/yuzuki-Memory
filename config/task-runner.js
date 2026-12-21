@@ -1197,6 +1197,9 @@
         const preset = mode === 'custom'
             ? (snapshot && 'preset' in snapshot ? snapshot.preset : getTaskLlmPreset(options.kind))
             : null;
+        taskOptions.stream = options.stream ?? (mode === 'custom'
+            ? preset?.stream === true
+            : YuzukiMemory.LlmClient.isTavernStreamingEnabled?.() ?? false);
         const requestMessages = normalizeTaskMessages(messages);
         if (isForegroundGenerationBusy()) {
             return {
@@ -1210,16 +1213,13 @@
         if (mode === 'custom') {
             if (!preset) return { success: false, error: '未选择可用的 LLM API 预设。' };
             const result = await trackAutoTaskRequest(
-                YuzukiMemory.LlmClient.generateWithCustom(preset, requestMessages, { stream: preset.stream !== false, ...taskOptions }),
+                YuzukiMemory.LlmClient.generateWithCustom(preset, requestMessages, taskOptions),
                 taskOptions
             );
             return normalizeGenerationResult(result);
         }
-        const shouldStream = options.stream !== undefined
-            ? options.stream !== false
-            : !['trace', 'traceOptimize'].includes(String(options.kind || ''));
         const result = await trackAutoTaskRequest(
-            YuzukiMemory.LlmClient.generateWithTavern(requestMessages, { ...taskOptions, stream: shouldStream }),
+            YuzukiMemory.LlmClient.generateWithTavern(requestMessages, taskOptions),
             taskOptions
         );
         return normalizeGenerationResult(result);

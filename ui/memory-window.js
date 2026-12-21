@@ -6596,15 +6596,17 @@
     }
 
     function getManagedVectorPendingCount(result) {
-        if (!result?.success || result.vectorized !== true) return -1;
+        // 空书和仅同步目录无需补跑。批次失败的重试由 VectorStore 统一处理。
+        if (!result?.success || !result.vectorized || result.removed || result.count === 0
+            || !result.vectorizeResult?.success || result.vectorizeResult.errors > 0) return 0;
         const book = getVectorStore()?.getBook?.(result.bookId);
         if (book && Array.isArray(book.chunks)) {
             return book.chunks.reduce((count, _chunk, index) => count + (book.vectorized?.[index] === true ? 0 : 1), 0);
         }
-        return Math.max(0, Number.parseInt(result.vectorizeResult?.errors, 10) || 0);
+        return 0;
     }
 
-    function scheduleManagedVectorRetry(kind, pendingCount = -1, error = null) {
+    function scheduleManagedVectorRetry(kind, pendingCount) {
         const table = getManagedVectorTableByQueue(kind);
         if (!table || !isTableAutoVectorizeEnabled(table.tableId)) {
             clearManagedVectorRetry(kind);
@@ -6613,7 +6615,7 @@
 
         const attempt = managedVectorRetryAttempts[kind] || 0;
         if (attempt >= MANAGED_VECTOR_RETRY_DELAYS.length) {
-            console.warn(`[yuzuki-Memory] ${table.label}自动向量化补充重试已暂停，后续表格更新或重新进入会话时会再次尝试。`, error || '');
+            console.warn(`[yuzuki-Memory] ${table.label}自动向量化补充重试已暂停，后续表格更新或重新进入会话时会再次尝试。`);
             return;
         }
 
@@ -6628,8 +6630,7 @@
             }
             queueManagedVectorSync(kind, { force: true, delay: 0, retry: true });
         }, delay);
-        const pendingText = pendingCount >= 0 ? `仍有 ${pendingCount} 个分段未完成` : '尚未完成';
-        console.warn(`[yuzuki-Memory] ${table.label}自动向量化${pendingText}，将在 ${delay}ms 后补充重试。`, error || '');
+        console.warn(`[yuzuki-Memory] ${table.label}自动向量化仍有 ${pendingCount} 个分段未完成，将在 ${delay}ms 后补充重试。`);
     }
 
     async function runManagedVectorSync(kind, options, syncAction) {
@@ -6637,15 +6638,18 @@
         try {
             const result = await syncAction({ vectorize: options.vectorize });
             const pendingCount = getManagedVectorPendingCount(result);
-            if (table && isTableAutoVectorizeEnabled(table.tableId) && pendingCount !== 0) {
-                scheduleManagedVectorRetry(kind, pendingCount, result?.error || result?.vectorizeResult?.error || null);
+            if (!result?.success || result.vectorizeResult?.success === false || result.vectorizeResult?.errors > 0) {
+                console.warn(`[yuzuki-Memory] ${table?.label || kind}向量书同步未全部完成。`, result?.error || result?.vectorizeResult?.error || '');
+            }
+            if (pendingCount > 0) {
+                scheduleManagedVectorRetry(kind, pendingCount);
             } else {
                 clearManagedVectorRetry(kind);
             }
             return result;
         } catch (error) {
             console.warn(`[yuzuki-Memory] ${table?.label || kind}向量书同步失败。`, error);
-            scheduleManagedVectorRetry(kind, -1, error);
+            clearManagedVectorRetry(kind);
             return null;
         }
     }
@@ -10951,7 +10955,7 @@
                     customHeadersField,
                 ]),
                 openCodeWarning,
-                createApiConnectionFooter(createApiField('任务流式响应（填表/总结/剧情导演）', streamSwitch, 'yzm-api-field-inline'), createApiActions([
+                createApiConnectionFooter(createApiField('任务流式响应（填表/总结/优化/剧情导演）', streamSwitch, 'yzm-api-field-inline'), createApiActions([
                     ['测试连接', 'fa-solid fa-plug-circle-check', '', 'testLlmConnection'],
                 ])),
             ]);

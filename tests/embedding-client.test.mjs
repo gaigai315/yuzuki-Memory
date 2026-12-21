@@ -6,6 +6,39 @@ import vm from 'node:vm';
 const embeddingSource = fs.readFileSync(new URL('../config/embedding-client.js', import.meta.url), 'utf8');
 const vectorStoreSource = fs.readFileSync(new URL('../config/vector-store.js', import.meta.url), 'utf8');
 
+test('managed table sync only retries confirmed unfinished chunks after a successful batch', async () => {
+    const ui = fs.readFileSync(new URL('../ui/memory-window.js', import.meta.url), 'utf8');
+    const warnings = [];
+    const delays = [];
+    const sandbox = {
+        console: { warn: (...args) => warnings.push(args) },
+        window: { clearTimeout() {}, setTimeout: (_, delay) => delays.push(delay) },
+        managedVectorRetryTimers: {}, managedVectorRetryAttempts: {},
+        MANAGED_VECTOR_RETRY_DELAYS: [1500, 5000, 15000],
+        getManagedVectorTableByQueue: kind => ({ tableId: kind, label: kind }),
+        isTableAutoVectorizeEnabled: () => true,
+        getVectorStore: () => ({ getBook: () => book }),
+    };
+    const book = { chunks: ['a', 'b'], vectorized: [true, true] };
+    vm.runInNewContext(ui.slice(ui.indexOf('function clearManagedVectorRetry('),
+        ui.indexOf('async function flushManagedVectorSync(')), sandbox);
+    const run = result => sandbox.runManagedVectorSync('character', { vectorize: true }, async () => result);
+    const completed = { success: true, vectorized: true, count: 2, vectorizeResult: { success: true, errors: 0 } };
+    await run({ success: true, count: 0, vectorized: false });
+    await run({ success: true, count: 0, removed: true, vectorized: false });
+    await run({ success: true, count: 2, vectorized: false });
+    await run(completed);
+    assert.equal(warnings.length, 0);
+    book.vectorized[1] = false;
+    await run({ ...completed, vectorizeResult: { success: true, errors: 1, error: '429' } });
+    await sandbox.runManagedVectorSync('character', {}, async () => { throw new Error('401'); });
+    assert.equal(warnings.length, 2);
+    assert.deepEqual(delays, []);
+    await run(completed);
+    assert.deepEqual(delays, [1500]);
+    assert.match(warnings.at(-1)[0], /仍有 1 个分段未完成/);
+});
+
 function createEmbeddingSandbox(options = {}) {
     const tokenCounter = options.tokenCounter;
     const context = options.context || {};
