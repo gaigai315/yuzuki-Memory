@@ -60,19 +60,16 @@
         return String(baseUrl || '').trim().replace(/0\.0\.0\.0/g, '127.0.0.1').replace(/\/+$/, '');
     }
 
-    function resolveRerankUrl(settings) {
-        let url = normalizeBaseUrl(settings.baseUrl || DEFAULT_SETTINGS.baseUrl);
-        if (!url) return '';
-        if (url.endsWith('/rerank')) return url;
-        if (!url.endsWith('/v1')) url += '/v1';
-        return `${url}/rerank`;
-    }
-
-    function resolveModelsUrl(settings) {
-        let url = normalizeBaseUrl(settings.baseUrl || DEFAULT_SETTINGS.baseUrl);
-        if (url.endsWith('/rerank')) url = url.replace(/\/rerank\/?$/, '');
-        if (!url.endsWith('/v1')) url += '/v1';
-        return `${url}/models`;
+    function resolveEndpoint(settings, models = false) {
+        const url = normalizeBaseUrl(settings.baseUrl).replace(/#.*$/, '').replace(/\/+$/, '');
+        // DashScope exposes model discovery and reranking under different prefixes.
+        const base = url.replace(/\/(?:reranks?|models)$/i, '');
+        const origin = base.replace(/\/v1$/i, '').replace(/\/compatible-(?:api|mode)$/i, '');
+        if (/^https?:\/\/(?:dashscope[-\w]*|[\w.-]+\.maas)\.aliyuncs\.com$/i.test(origin)) {
+            return origin + (models ? '/compatible-mode/v1/models' : '/compatible-api/v1/reranks');
+        }
+        if (models ? /\/models$/i.test(url) : /\/reranks?$/i.test(url)) return url;
+        return base + (base.endsWith('/v1') ? '' : '/v1') + (models ? '/models' : '/rerank');
     }
 
     async function readJsonResponse(response) {
@@ -145,7 +142,7 @@
         if (bearer) headers.Authorization = bearer;
 
         try {
-            const response = await fetch(resolveRerankUrl(settings), {
+            const response = await fetch(resolveEndpoint(settings), {
                 method: 'POST',
                 headers,
                 body: JSON.stringify({
@@ -170,7 +167,7 @@
         const bearer = authHeader(settings.apiKey);
         if (bearer) headers.Authorization = bearer;
         try {
-            const response = await fetch(resolveModelsUrl(settings), { method: 'GET', headers });
+            const response = await fetch(resolveEndpoint(settings, true), { method: 'GET', headers });
             const models = parseModels(await readJsonResponse(response));
             return models.length ? { success: true, models } : { success: false, error: '未解析到模型列表。' };
         } catch (error) {

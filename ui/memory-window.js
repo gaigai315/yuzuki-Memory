@@ -16083,7 +16083,7 @@
         intro.textContent = '本次更新内容：';
         const list = document.createElement('ul');
         [
-            '【修复】启用标签白名单后，聊天正文被重复过滤，导致向量记忆无法召回和注入的问题。',
+            '【优化】提升阿里云百炼重排和模型列表接口的 URL 兼容性，避免重复拼接路径。',
         ].forEach((text) => {
             const item = document.createElement('li');
             item.textContent = text;

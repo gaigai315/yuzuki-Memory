@@ -745,14 +745,14 @@ test('embedding form saves and restores independent ordinary and summary recall 
     assert.equal(persisted.summaryRecallLimit, 6);
 });
 
-test('release metadata and update notice describe version 1.2.9', () => {
-    assert.equal(manifest.version, '1.2.9');
-    assert.match(indexSource, /const VERSION = '1\.2\.9';/);
+test('release metadata and update notice describe version 1.3.0', () => {
+    assert.equal(manifest.version, '1.3.0');
+    assert.match(indexSource, /const VERSION = '1\.3\.0';/);
 
     const noticeSource = getFunctionSource('openUpdateNoticeDialog');
     const items = noticeSource.match(/\[\s*([\s\S]*?)\]\s*\.forEach/)?.[1];
     assert.deepEqual(Array.from(items.matchAll(/'([^']+)'/g), (match) => match[1]), [
-        '【修复】启用标签白名单后，聊天正文被重复过滤，导致向量记忆无法召回和注入的问题。',
+        '【优化】提升阿里云百炼重排和模型列表接口的 URL 兼容性，避免重复拼接路径。',
     ]);
 });
 

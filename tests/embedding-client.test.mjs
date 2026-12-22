@@ -6,6 +6,36 @@ import vm from 'node:vm';
 const embeddingSource = fs.readFileSync(new URL('../config/embedding-client.js', import.meta.url), 'utf8');
 const vectorStoreSource = fs.readFileSync(new URL('../config/vector-store.js', import.meta.url), 'utf8');
 
+test('DashScope separates rerank and model discovery URLs and preserves generic providers', async () => {
+    const calls = [];
+    const sandbox = {
+        window: { setTimeout, clearTimeout }, AbortController, console,
+        fetch: async (url, options) => {
+            calls.push([options.method, url]);
+            const body = options.method === 'GET' ? { data: [{ id: 'qwen3-rerank' }] }
+                : { results: [{ index: 0, relevance_score: 0.85 }] };
+            return { ok: true, text: async () => JSON.stringify(body) };
+        },
+    };
+    vm.runInNewContext(embeddingSource, sandbox);
+    vm.runInNewContext(fs.readFileSync(new URL('../config/rerank-client.js', import.meta.url), 'utf8'), sandbox);
+    const { RerankClient, EmbeddingClient } = sandbox.window.YuzukiMemory;
+    const host = 'https://dashscope.aliyuncs.com';
+    const post = host + '/compatible-api/v1/reranks';
+    const models = host + '/compatible-mode/v1/models';
+    const generic = 'https://api.siliconflow.cn/v1';
+    for (const baseUrl of [post, post + '#', models, host + '/compatible-mode/v1', host + '/compatible-api/v1/', generic + '/rerank']) {
+        const settings = { baseUrl, apiKey: 'test', model: 'qwen3-rerank' };
+        assert.equal((await RerankClient.rerank('query', ['doc'], settings))[0], 0.85);
+        assert.equal((await RerankClient.fetchModels(settings)).models[0].id, settings.model);
+        assert.deepEqual(calls.splice(0), baseUrl.startsWith(host)
+            ? [['POST', post], ['GET', models]]
+            : [['POST', generic + '/rerank'], ['GET', generic + '/models']]);
+    }
+    await EmbeddingClient.fetchModels({ provider: 'openai', baseUrl: models, apiKey: 'test' });
+    assert.deepEqual(calls, [['GET', models]]);
+});
+
 test('managed table sync only retries confirmed unfinished chunks after a successful batch', async () => {
     const ui = fs.readFileSync(new URL('../ui/memory-window.js', import.meta.url), 'utf8');
     const warnings = [];

@@ -200,7 +200,7 @@
     }
 
     function resolveOpenAiEmbeddingUrl(settings) {
-        let url = normalizeBaseUrl(settings.baseUrl);
+        let url = normalizeBaseUrl(settings.baseUrl).replace(/\/models$/i, '');
         if (!url) return '';
         if (url.endsWith('/embeddings')) return url;
         if (url.includes('googleapis.com') && url.includes('/openai')) return `${url}/embeddings`;
@@ -211,6 +211,7 @@
     function resolveOpenAiModelsUrl(settings) {
         let url = normalizeBaseUrl(settings.baseUrl);
         if (!url) return '';
+        if (/\/models$/i.test(url)) return url;
         if (url.endsWith('/embeddings')) url = url.replace(/\/embeddings\/?$/, '');
         if (url.includes('googleapis.com') && url.includes('/openai')) return `${url}/models`;
         if (!url.endsWith('/v1')) url += '/v1';
