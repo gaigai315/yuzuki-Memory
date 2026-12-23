@@ -302,7 +302,11 @@
             };
         }
 
-        const adjacency = createAdjacency(index);
+        // Filter before traversal and merging so hidden links cannot connect distant nodes.
+        const graphLinks = options.category
+            ? index.links.filter((link) => link.category === options.category)
+            : index.links;
+        const adjacency = createAdjacency({ ...index, links: graphLinks });
         const distanceById = new Map([[center.id, 0]]);
         const queue = [center.id];
         while (queue.length && distanceById.size < maxNodes) {
@@ -331,7 +335,7 @@
             mode,
             centerId: center.id,
             nodes,
-            edges: mergeVisibleEdges(index.links, visibleIds),
+            edges: mergeVisibleEdges(graphLinks, visibleIds),
             characters: index.entries.map((entry) => getCharacterDetails(entry, index)),
             centerDetails: getCharacterDetails(center, index),
             unmatched: index.unmatched,

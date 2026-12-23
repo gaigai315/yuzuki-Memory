@@ -83,6 +83,26 @@ test('merged edge and detail categories are consistent regardless of record orde
     }
 });
 
+test('legend filters canvas links while preserving all relationships in the details panel', () => {
+    const state = createState('同事', '宿敌');
+    for (const mode of ['first', 'all']) {
+        const build = (category) => graph.buildGraph(state, { centerId: 'a', mode, category });
+        const social = build('social');
+        assert.equal(social.edges[0].category, 'social');
+        assert.equal(social.edges[0].relations.join(), '同事');
+        const complete = build('').centerDetails.relationships;
+        assert.equal(complete.length, 1);
+        assert.deepEqual(social.centerDetails.relationships, complete);
+        const empty = build('family');
+        assert.equal(empty.nodes.length, 1);
+        assert.equal(empty.nodes[0].id, 'a');
+        assert.equal(empty.edges.length, 0);
+        assert.deepEqual(empty.centerDetails.relationships, complete);
+        assert.equal(build('hostile').edges[0].relations.join(), '宿敌');
+        assert.equal(build('').edges[0].directions.length, 2);
+    }
+});
+
 test('classification preserves parsed relation and emotion text', () => {
     const relationship = graph.parseRelationships('角色乙：〔晚辈〕 · 〔疼爱〕')[0];
     assert.equal(relationship.relation, '晚辈');

@@ -222,6 +222,7 @@
         controller.model = YuzukiMemory.CharacterGraph?.buildGraph?.(controller.state, {
             centerId: controller.centerId,
             mode: controller.mode,
+            category: controller.category,
         }) || { nodes: [], edges: [], characters: [], centerDetails: null, centerId: '' };
         controller.centerId = controller.model.centerId || '';
         return controller.model;
@@ -647,12 +648,22 @@
         return controls;
     }
 
-    function createLegend() {
+    function createLegend(controller) {
         const legend = document.createElement('div');
         legend.className = 'yzm-character-graph-legend';
+        legend.setAttribute('role', 'group');
+        legend.setAttribute('aria-label', '按关系筛选，再次点击取消');
         ['family', 'social', 'intimate', 'hostile', 'other'].forEach((category) => {
-            const item = document.createElement('span');
-            item.className = `yzm-character-graph-legend-item yzm-character-graph-legend-${category}`;
+            const item = createButton('', `yzm-character-graph-legend-item yzm-character-graph-legend-${category}`);
+            item.title = '只看此类关系，再次点击取消筛选';
+            item.setAttribute('aria-pressed', 'false');
+            item.addEventListener('click', () => {
+                controller.category = controller.category === category ? '' : category;
+                for (const button of legend.children) {
+                    button.setAttribute('aria-pressed', String(button === item && !!controller.category));
+                }
+                renderGraph(controller);
+            }, { signal: controller.abortController.signal });
             item.append(
                 createTextElement('i', '', ''),
                 createTextElement('span', '', getRelationshipLabel(category)),
@@ -752,7 +763,7 @@
             controller.emptyState,
             controller.favoriteRail,
             createZoomControls(controller),
-            createLegend(),
+            createLegend(controller),
             controller.truncated,
         );
         bindViewportInteractions(controller);
@@ -807,6 +818,7 @@
             state: loadState(options),
             centerId: options.centerId || '',
             mode: options.mode === 'all' ? 'all' : 'first',
+            category: '',
             zoom: 1,
             abortController: new AbortController(),
         };

@@ -328,14 +328,14 @@
     }
 
     function getCharacterStatusPromptFromState(state) {
-        const selectedId = String(state?.characterStatusPromptId || '').trim();
-        if (!selectedId) return '';
         try {
             const stored = YuzukiMemory.GlobalSettings?.get?.(CHARACTER_STATUS_PROMPTS_STORAGE_KEY, [])
                 ?? JSON.parse(localStorage.getItem(CHARACTER_STATUS_PROMPTS_STORAGE_KEY) || '[]');
             const prompts = YuzukiMemory.PromptLibrary?.mergeCharacterStatusPrompts?.(stored)
                 || (Array.isArray(stored) ? stored : []);
-            const selected = prompts.find((prompt) => String(prompt?.id || '').trim() === selectedId);
+            const selected = YuzukiMemory.PromptLibrary?.resolveCharacterStatusPrompt
+                ? YuzukiMemory.PromptLibrary.resolveCharacterStatusPrompt(state, prompts)
+                : prompts.find((prompt) => prompt.id === state?.characterStatusPromptId);
             return String(selected?.prompt ?? selected?.content ?? selected?.text ?? '').trim();
         } catch (_error) {
             return '';

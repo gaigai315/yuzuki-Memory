@@ -1532,10 +1532,20 @@
         return migrated;
     }
 
-    function collectManualReplayPlotAllowance(state, table) {
+    function collectManualReplayPlotAllowance(state, table, ledger, reason) {
         const allowance = createPlotAllowance();
         const chat = getChat();
         const byFloor = new Map();
+        const missing = new Map();
+        const candidatesByFloor = new Map();
+        const readFloor = (floor) => {
+            if (candidatesByFloor.has(floor)) return candidatesByFloor.get(floor);
+            const scratch = { tables: [{ ...table, hidden: false }], records: { [PLOT_TABLE_ID]: [] } };
+            const recovered = YuzukiMemory.MemoryTagParser?.preparePlotReplay?.(scratch, String(floor), 'all', chat);
+            const candidates = getPlotItems({ [PLOT_TABLE_ID]: recovered?.records || [] }, table);
+            candidatesByFloor.set(floor, candidates);
+            return candidates;
+        };
         getPlotItems(state.records, table).forEach((item) => {
             if (item.meta?.source !== 'realtime' || item.meta?.manualReplay !== true) return;
             const floor = Number(item.meta.sourceRange?.start);
@@ -1546,21 +1556,51 @@
         byFloor.forEach((items, floor) => {
             // Historical messages may predate the ledger or a manual clear.
             // Validate explicit recovery against the current branch's source text.
-            const scratch = { tables: [{ ...table, hidden: false }], records: { [PLOT_TABLE_ID]: [] } };
             try {
-                const recovered = YuzukiMemory.MemoryTagParser?.preparePlotReplay?.(scratch, String(floor), 'all', chat);
-                const candidates = getPlotItems({ [PLOT_TABLE_ID]: recovered?.records || [] }, table);
+                const candidates = readFloor(floor);
                 const current = new Set(candidates.map((item) => getPlotProvenance(item.kind, item.line, item.meta).exactKey));
                 items.forEach((item) => {
                     if (current.has(getPlotProvenance(item.kind, item.line, item.meta).exactKey)) {
                         addPlotAllowanceItem(allowance, item);
                         addActivePlotRangeScope(allowance, item);
+                    } else {
+                        const identity = getPlotProvenance(item.kind, item.line, item.meta);
+                        missing.set(identity.weakKey, { item, floor, identity });
                     }
                 });
             } catch (_error) {
                 // Unavailable source messages grant no allowance.
             }
         });
+        // Deleting earlier messages shifts otherwise intact replay sources. Match only
+        // unique lines on the same branch and update the baseline before pruning it.
+        if (missing.size && (reason === 'message_deleted' || isPassiveReconcile(reason))) {
+            const matches = new Map();
+            chat.forEach((message, floor) => {
+                if (!message || message.is_user === true) return;
+                for (const candidate of readFloor(floor)) {
+                    const { weakKey } = getPlotProvenance(candidate.kind, candidate.line, candidate.meta);
+                    const old = missing.get(weakKey);
+                    if (!old || getPlotScopeKey(old.item.meta) !== getPlotScopeKey(candidate.meta)) continue;
+                    matches.set(weakKey, matches.has(weakKey) ? null : candidate);
+                }
+            });
+            const moved = new Map();
+            matches.forEach((candidate, key) => {
+                const { item, floor, identity } = missing.get(key);
+                if (!candidate || !(candidate.meta?.sourceRange?.start < floor)) return;
+                moved.set(identity.exactKey, candidate.meta.sourceRange);
+                item.meta.sourceRange = clone(candidate.meta.sourceRange);
+                addPlotAllowanceItem(allowance, item);
+                addActivePlotRangeScope(allowance, item);
+            });
+            getPlotItems(ledger.baselineRecords, table).forEach(({ kind, line, meta }) => {
+                if (!meta?.manualReplay) return;
+                const range = moved.get(getPlotProvenance(kind, line, meta).exactKey);
+                if (range) meta.sourceRange = clone(range);
+            });
+            allowance.movedCount = moved.size;
+        }
         return allowance;
     }
 
@@ -1909,10 +1949,11 @@
         const canonicalRecords = plotTable && !canonicalAllowance
             ? replayEntries(state, ledger, nextEntries, createEmptyManagedRecords(state))
             : null;
+        const manualAllowance = plotTable && collectManualReplayPlotAllowance(state, plotTable, ledger, options.reason);
         const activePlotAllowance = plotTable
             ? mergePlotAllowancesMax(
                 canonicalAllowance || collectActivePlotAllowance(state, ledger, nextEntries, plotTable, canonicalRecords),
-                collectManualReplayPlotAllowance(state, plotTable),
+                manualAllowance,
             )
             : createPlotAllowance();
         const baselinePlotReconcile = plotTable && (Object.keys(ledger.entries || {}).length
@@ -1950,7 +1991,8 @@
                 )
                 : { removed: 0, migrated: 0 };
             const orphanedPlotItemCount = baselinePlotReconcile.removed + currentPlotReconcile.removed;
-            const migratedPlotItemCount = baselinePlotReconcile.migrated + currentPlotReconcile.migrated;
+            const migratedPlotItemCount = baselinePlotReconcile.migrated + currentPlotReconcile.migrated
+                + (manualAllowance?.movedCount || 0);
             ledger.activeEntries = nextEntries;
             const prunedEntryCount = options.pruneRemoved === true
                 ? pruneUnreachableEntries(ledger, scanned.reachableEntryIds)

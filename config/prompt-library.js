@@ -1321,6 +1321,15 @@ ${MEMORY_FORMAT_EXAMPLE_BODY}
         }];
     }
 
+    function resolveCharacterStatusPrompt(state, prompts) {
+        // Keep the chat's preferred ID intact while its table is disabled.
+        if (!state?.tables?.some((table) => table?.id === 'character_status' && !table.hidden)) return null;
+        const preferred = String(state.characterStatusPromptId || '').trim();
+        return prompts.find((entry) => entry.id === preferred)
+            || prompts.find((entry) => entry.id === DEFAULT_CHARACTER_STATUS_PROMPT_ID)
+            || null;
+    }
+
     function mergeCharacterStatusPrompts(customPrompts = []) {
         const seen = new Set();
         return [...getDefaultCharacterStatusPrompts(), ...(Array.isArray(customPrompts) ? customPrompts : [])]
@@ -1355,5 +1364,6 @@ ${MEMORY_FORMAT_EXAMPLE_BODY}
         mergeStoryDirectorPrompts,
         getDefaultCharacterStatusPrompts,
         mergeCharacterStatusPrompts,
+        resolveCharacterStatusPrompt,
     });
 })();

@@ -107,6 +107,22 @@ test('built-in historian remains available outside prompt schemes', () => {
     assert.match(defaultHistorian.prompt, /data extraction, summarization, and structuring engine/);
 });
 
+test('status prompt follows table visibility without losing chat preferences', () => {
+    const library = createSandbox().window.YuzukiMemory.PromptLibrary;
+    const prompts = library.mergeCharacterStatusPrompts([{ id: 'custom', name: '明星养成计划', prompt: '更新' }]);
+    const state = { tables: [{ id: 'character_status' }], characterStatusPromptId: '' };
+    const resolve = () => library.resolveCharacterStatusPrompt(state, prompts);
+    assert.equal(resolve(), prompts[0]);
+    state.characterStatusPromptId = 'custom';
+    assert.equal(resolve(), prompts[1]);
+    state.tables[0].hidden = true;
+    assert.equal(resolve(), null);
+    state.tables[0].hidden = false;
+    assert.equal(resolve(), prompts[1]);
+    assert.equal(library.resolveCharacterStatusPrompt(state, prompts.slice(0, 1)), prompts[0]);
+    assert.equal(library.resolveCharacterStatusPrompt({ tables: [] }, prompts), null);
+});
+
 test('built-in character status prompt remains available with its growth task prompt', () => {
     const sandbox = createSandbox();
     const library = sandbox.window.YuzukiMemory.PromptLibrary;

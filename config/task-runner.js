@@ -1081,12 +1081,13 @@
     }
 
     function getCharacterStatusPromptEntryFromState(state) {
-        const selectedId = String(state?.characterStatusPromptId || '').trim();
-        if (!selectedId) return null;
         const stored = parseJsonStorage(CHARACTER_STATUS_PROMPTS_STORAGE_KEY, []);
         const prompts = YuzukiMemory.PromptLibrary?.mergeCharacterStatusPrompts?.(stored)
             || (Array.isArray(stored) ? stored : []);
-        return prompts.find((prompt) => String(prompt?.id || '').trim() === selectedId) || null;
+        if (YuzukiMemory.PromptLibrary?.resolveCharacterStatusPrompt) {
+            return YuzukiMemory.PromptLibrary.resolveCharacterStatusPrompt(state, prompts);
+        }
+        return prompts.find((prompt) => prompt.id === state?.characterStatusPromptId) || null;
     }
 
     function getCharacterStatusPromptFromState(state) {

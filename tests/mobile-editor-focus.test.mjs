@@ -745,14 +745,15 @@ test('embedding form saves and restores independent ordinary and summary recall 
     assert.equal(persisted.summaryRecallLimit, 6);
 });
 
-test('release metadata and update notice describe version 1.3.0', () => {
-    assert.equal(manifest.version, '1.3.0');
-    assert.match(indexSource, /const VERSION = '1\.3\.0';/);
+test('release metadata and update notice describe version 1.3.1', () => {
+    assert.equal(manifest.version, '1.3.1');
+    assert.match(indexSource, /const VERSION = '1\.3\.1';/);
 
     const noticeSource = getFunctionSource('openUpdateNoticeDialog');
     const items = noticeSource.match(/\[\s*([\s\S]*?)\]\s*\.forEach/)?.[1];
     assert.deepEqual(Array.from(items.matchAll(/'([^']+)'/g), (match) => match[1]), [
-        '【优化】提升阿里云百炼重排和模型列表接口的 URL 兼容性，避免重复拼接路径。',
+        '【优化】实时填表和追溯现在能识别被异常空行拆开的标题和字段，减少剧情摘要漏写、物品描述截断等情况。',
+        '【修复】删除前面的楼层后，后续楼层编号变化可能导致手动重放恢复的剧情摘要被误删。'
     ]);
 });
 

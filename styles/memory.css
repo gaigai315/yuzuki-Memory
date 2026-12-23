@@ -14050,7 +14050,7 @@
 #yzm-memory-global-modal-root .yzm-character-graph-zoom-controls {
     position: absolute;
     left: 12px;
-    bottom: 45px;
+    bottom: 54px;
     z-index: 3;
     display: flex;
     align-items: center;
@@ -14085,8 +14085,11 @@
     z-index: 3;
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 16px;
+    justify-content: safe center;
+    gap: 4px;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-x;
     min-height: 25px;
     padding: 3px 10px;
     border: 1px solid var(--yzm-border-soft);
@@ -14097,10 +14100,30 @@
 }
 
 #yzm-memory-global-modal-root .yzm-character-graph-legend-item {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 5px;
     white-space: nowrap;
+}
+
+#yzm-memory-global-modal-root .yzm-character-graph-legend-item:is(:hover, :focus-visible) {
+    color: var(--yzm-selected-color);
+    border-color: var(--yzm-border);
+}
+
+#yzm-memory-global-modal-root .yzm-character-graph-legend-item[aria-pressed="true"] {
+    color: var(--yzm-selected-color);
+    border-color: currentColor;
+    background: color-mix(in srgb, currentColor 10%, var(--yzm-bg));
 }
 
 #yzm-memory-global-modal-root .yzm-character-graph-legend-item i {
@@ -14629,7 +14652,7 @@
 
     #yzm-memory-global-modal-root .yzm-character-graph-zoom-controls {
         left: 7px;
-        bottom: 38px;
+        bottom: 50px;
     }
 
     #yzm-memory-global-modal-root .yzm-character-graph-details {

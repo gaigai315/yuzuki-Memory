@@ -383,7 +383,23 @@
             });
             return true;
         };
-        cleanText.split(/\r?\n/).forEach((rawLine) => {
+        // Some gateways insert blank lines between response chunks, even inside field names.
+        const logicalLines = [];
+        for (const chunk of cleanText.split(/\r?\n(?:[ \t]*\r?\n)+/)) {
+            const lines = chunk.split(/\r?\n/);
+            const previous = logicalLines[logicalLines.length - 1]?.trim() || '';
+            const first = lines[0].trim();
+            const brokenHeading = previous.startsWith('#') && knownTableNames.some((name) =>
+                (previous + first).replace(/^#+\s*/, '') === name);
+            const continuation = previous.startsWith('[') && !/^[#\[<>]/.test(first)
+                && !knownTableNames.includes(first.split('|', 1)[0].trim())
+                && !isExplicitNonNarrativePlotText(first);
+            if (first && (brokenHeading || continuation)) {
+                logicalLines[logicalLines.length - 1] = previous + lines.shift().trim();
+            }
+            logicalLines.push(...lines);
+        }
+        logicalLines.forEach((rawLine) => {
             const line = rawLine.trim();
             if (!line) return;
             if (parseInlineTableLine(line)) return;

@@ -278,10 +278,14 @@ test('manual replay of floors 850-900 survives reconciliation with only the late
     storedState.tables.find((table) => table.id === 'plot_summary').hidden = true;
     ledger.reconcileNow({ reason: 'table_hidden', force: true });
     assert.equal(storedState.records.plot_summary[0].values.主线.split('\n').length, 26);
-    chat[850].mes = assistantMemoryMessage('#主线摘要\n[2026年9月22日,18:00-19:30] | 内容: 已修改的事件。').mes;
+    chat.splice(840, 4);
+    ledger.reconcileNow({ reason: 'message_deleted', pruneRemoved: true, force: true });
+    assert.equal(storedState.records.plot_summary[0].values.主线.split('\n').length, 26);
+    assert.equal(storedState.records.plot_summary[0].plotItemMeta.branch[0].sourceRange.start, 846);
+    chat[846].mes = assistantMemoryMessage('#主线摘要\n[2026年9月22日,18:00-19:30] | 内容: 已修改的事件。').mes;
     ledger.reconcileNow({ reason: 'message_edited', force: true });
     assert.doesNotMatch(storedState.records.plot_summary[0].values.主线, /第850楼的独立事件/);
-    chat.splice(852);
+    chat.splice(848);
     ledger.reconcileNow({ reason: 'message_deleted', pruneRemoved: true, force: true });
     assert.equal(storedState.records.plot_summary?.[0]?.values?.主线 || '', '');
     assert.equal(storedState.records.plot_summary?.[0]?.values?.支线 || '', '');
@@ -757,6 +761,36 @@ test('aligned dated plot history is verified without replay, including after man
         parser.applyRowsToState = original;
         timers.clear();
     }
+});
+
+test('trace joins fragmented headings, plot content and item fields', () => {
+    const { MemoryTagParser: parser, TaskRunner: runner } = window.YuzukiMemory;
+    storedState = parser.createDefaultState();
+    const text = '<Memory>\n#主\n\n线摘要\n[丙午年十月廿五,17:00-18:30]|\n\n内容:照尘喂食归墟\n\n，归墟吞食肉干。\n#支线摘要\n[18:30-19:00]|内容:散步\n#物品追踪\n[承影剑]|物品描述:大黎\n\n皇室佩剑|持有\n\n者:照尘\n</Memory>';
+    const result = runner.rebuildTaskResultFromText('trace', { range: { start: 0, end: 1 } }, text);
+    const rows = result.parsed.memoryRows;
+    assert.equal(rows.length, 3);
+    assert.equal(rows[2].values.物品描述, '大黎皇室佩剑');
+    assert.equal(rows[2].values.持有者, '照尘');
+    assert.equal(runner.commitTraceResult(storedState, result).success, true);
+    assert.match(storedState.records.plot_summary[0].values.主线, /照尘喂食归墟，归墟吞食肉干。/);
+    assert.match(storedState.records.plot_summary[0].values.支线, /散步/);
+});
+
+test('bulk middle deletion keeps both surviving plot timelines', () => {
+    const { MemoryTagParser: parser, FloorLedger: ledger } = window.YuzukiMemory;
+    storedState = parser.createDefaultState();
+    chat = [];
+    for (let i = 0; i < 6; i++) {
+        chat.push(userMessage('输入' + i), assistantMemoryMessage('#主线摘要\n[2026年1月4日,08:00-09:15]|内容:主事件' + i + '\n#支线摘要\n[2026年1月4日,09:15-09:30]|内容:支事件' + i));
+        assert.equal(parser.applyMemoryText(chat.at(-1).mes, { floor: chat.length - 1, dispatch: false }).success, true);
+    }
+    chat.splice(2, 6);
+    ledger.reconcileNow({ reason: 'message_deleted', pruneRemoved: true, force: true });
+    for (const key of ['主线', '支线']) {
+        assert.deepEqual(storedState.records.plot_summary[0].values[key].match(/事件\d/g), ['事件0', '事件4', '事件5']);
+    }
+    timers.clear();
 });
 
 test('generic plot summaries write every item to main in realtime and batch trace', () => {
