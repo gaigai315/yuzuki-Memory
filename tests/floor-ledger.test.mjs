@@ -710,6 +710,10 @@ test('weak body recovery is rejected when the same Swipe body appears in two cha
     timers.clear();
 
     floorLedger.reconcileNow({ reason: 'chat_changed', pruneRemoved: true, force: true });
+    assert.ok(storedState.floorLedger.entries[entryId]);
+    assert.equal(firstMessage.extra[MARKER_KEY], undefined);
+    assert.equal(secondMessage.extra[MARKER_KEY], undefined);
+    floorLedger.reconcileNow({ reason: 'message_deleted', pruneRemoved: true, force: true });
 
     assert.equal(storedState.floorLedger.entries[entryId], undefined);
     assert.deepEqual(storedState.floorLedger.activeEntries, []);

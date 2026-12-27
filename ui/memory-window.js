@@ -16084,8 +16084,8 @@
         intro.textContent = '本次更新内容：';
         const list = document.createElement('ul');
         [
-            '【优化】实时填表和追溯现在能识别被异常空行拆开的标题和字段，减少剧情摘要漏写、物品描述截断等情况。',
-            '【修复】删除前面的楼层后，后续楼层编号变化可能导致手动重放恢复的剧情摘要被误删。'
+            '【新增】适配 Command Code 官方 API，自动为每个聊天生成并发送会话 ID，无需手动填写。',
+            '【修复】切换预设等操作触发聊天重新加载时，插件可能误判楼层已删除，导致除记忆总结外的表格被清空。'
         ].forEach((text) => {
             const item = document.createElement('li');
             item.textContent = text;

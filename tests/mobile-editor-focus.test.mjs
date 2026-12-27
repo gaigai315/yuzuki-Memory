@@ -745,15 +745,15 @@ test('embedding form saves and restores independent ordinary and summary recall 
     assert.equal(persisted.summaryRecallLimit, 6);
 });
 
-test('release metadata and update notice describe version 1.3.1', () => {
-    assert.equal(manifest.version, '1.3.1');
-    assert.match(indexSource, /const VERSION = '1\.3\.1';/);
+test('release metadata and update notice describe version 1.3.2', () => {
+    assert.equal(manifest.version, '1.3.2');
+    assert.match(indexSource, /const VERSION = '1\.3\.2';/);
 
     const noticeSource = getFunctionSource('openUpdateNoticeDialog');
     const items = noticeSource.match(/\[\s*([\s\S]*?)\]\s*\.forEach/)?.[1];
     assert.deepEqual(Array.from(items.matchAll(/'([^']+)'/g), (match) => match[1]), [
-        '【优化】实时填表和追溯现在能识别被异常空行拆开的标题和字段，减少剧情摘要漏写、物品描述截断等情况。',
-        '【修复】删除前面的楼层后，后续楼层编号变化可能导致手动重放恢复的剧情摘要被误删。'
+        '【新增】适配 Command Code 官方 API，自动为每个聊天生成并发送会话 ID，无需手动填写。',
+        '【修复】切换预设等操作触发聊天重新加载时，插件可能误判楼层已删除，导致除记忆总结外的表格被清空。'
     ]);
 });
 

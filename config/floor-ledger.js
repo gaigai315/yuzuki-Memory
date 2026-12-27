@@ -1917,14 +1917,18 @@
         const scanned = scanLedgerReferences(ledger);
         const nextEntries = scanned.activeEntries;
         const passive = isPassiveReconcile(options.reason);
-        if (passive && previousEntries.length > 0 && nextEntries.length === 0
-            && !hasVerifiedLedger(ledger)) {
+        // reloadCurrentChat clears the live array before fetching the same chat.
+        // Even a verified session can temporarily lose every message marker.
+        const emptyChat = passive && getChat().length === 0;
+        if (emptyChat || (passive && previousEntries.length > 0 && nextEntries.length === 0
+            && (!hasVerifiedLedger(ledger) || !scanned.reachableEntryIds.size))) {
             const warningKey = `${ledger.id}:${getChatFingerprint()}`;
             if (lastUnverifiedLedgerWarning !== warningKey) {
                 console.warn('[yuzuki-Memory FloorLedger] Kept ledger: loaded chat could not be verified.', {
                     reason: String(options.reason || ''),
                     previousEntryCount: previousEntries.length,
                     currentMessageCount: getChat().length,
+                    retainedEntryCount: Object.keys(ledger.entries).length,
                 });
                 lastUnverifiedLedgerWarning = warningKey;
             }
@@ -2059,7 +2063,11 @@
     }
 
     function scheduleReconcile(reason = 'event', delay = 250, options = {}) {
-        pendingReason = String(reason || pendingReason || 'event');
+        // Rendering and monitoring may debounce a real deletion or swipe.
+        if (!isPassiveReconcile(reason) || !['message_deleted', 'message_swiped'].includes(pendingReason)
+            || reason === 'chat_changed' || reason === 'session_ready') {
+            pendingReason = String(reason || pendingReason || 'event');
+        }
         pendingReconcileOptions.pruneRemoved = pendingReconcileOptions.pruneRemoved
             || options.pruneRemoved === true;
         pendingReconcileOptions.force = pendingReconcileOptions.force
@@ -2183,10 +2191,8 @@
                 [...(mutation.removedNodes || [])].some(removedMessageNode)
             ));
             if (!removedMessage) return;
-            const deleteIsStable = !isBranchBusy();
-            scheduleReconcile(deleteIsStable ? 'message_deleted' : 'message_removed', deleteIsStable ? 180 : 500, {
-                pruneRemoved: deleteIsStable,
-            });
+            // Clearing the DOM is also the first step of a same-chat reload.
+            scheduleReconcile('message_removed', isBranchBusy() ? 500 : 180);
         });
         chatObserver.observe(chatElement, { childList: true, subtree: true });
         window.clearTimeout(chatObserverRetryTimer);

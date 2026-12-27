@@ -1172,3 +1172,28 @@ test('aborting during empty-response backoff cancels the retry', async () => {
     assert.equal(result.aborted, true);
     assert.equal(requestCount, 1);
 });
+
+test('Command Code scopes automatic session headers to official chat requests', async () => {
+    const requests = [];
+    const { client, setSessionId: setChatId } = createClient(async (url, init) => {
+        requests.push({ url, init });
+        return createResponse({ choices: [{ message: { content: 'OK' } }] });
+    });
+    const send = baseUrl => client.generateWithCustom({
+        ...openCodeConfig, provider: 'compatible', baseUrl
+    }, [{ role: 'user', content: 'hi' }]);
+    const base = 'https://api.commandcode.ai/provider/v1';
+    await send(base);
+    await send(base + '/chat/completions');
+    setChatId('chat-b');
+    await send(base);
+    await send('https://api.commandcode.ai.example.org/provider/v1');
+    const payloads = requests.map(request => JSON.parse(request.init.body));
+    const ids = payloads.map(payload => JSON.parse(payload.custom_include_headers || '{}')['CommandCode-Session-Id']);
+    assert.equal(payloads[1].custom_url, base);
+    assert.match(ids[0], /^[a-f0-9-]{36}$/);
+    assert.equal(ids[0], ids[1]);
+    assert.ok(ids[2]);
+    assert.notEqual(ids[0], ids[2]);
+    assert.equal(ids[3], undefined);
+});

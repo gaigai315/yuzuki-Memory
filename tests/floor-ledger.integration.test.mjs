@@ -936,7 +936,7 @@ test('swipe processing consumes both rollback guards', () => {
     assert.equal(storedState.records.character_profile[0].values.身份, '骑士');
 });
 
-test('chat monitor replays state when the delete event is unavailable', () => {
+test('verified ledger survives empty and incomplete reloads, then honors explicit deletion', () => {
     const parser = window.YuzukiMemory.MemoryTagParser;
     storedState = parser.createDefaultState();
     chat = [{
@@ -950,13 +950,48 @@ test('chat monitor replays state when the delete event is unavailable', () => {
     parser.applyMemoryText(chat[0].mes, { floor: 0, dispatch: false });
     assert.equal(storedState.records.character_profile.length, 1);
 
-    chat = [];
+    const loaded = chat.slice();
+    const before = clone(storedState);
+    chat.length = 0;
     assert.equal(typeof monitorHandler, 'function');
     monitorHandler();
+    flushTimers();
+    assert.deepEqual(storedState, before);
+    const ledger = window.YuzukiMemory.FloorLedger;
+    chat.push(userMessage('loading'));
+    ledger.reconcileNow({ reason: 'chat_changed', pruneRemoved: true });
+    assert.deepEqual(storedState, before);
+    chat = loaded;
+    monitorHandler();
+    flushTimers();
+    assert.equal(storedState.records.character_profile.length, 1);
+    chat = [];
+    ledger.scheduleReconcile('message_deleted', 0, { pruneRemoved: true, force: true });
+    ledger.scheduleReconcile('message_rendered', 0);
     flushTimers();
 
     assert.deepEqual(storedState.records.character_profile, []);
     assert.deepEqual(storedState.floorLedger.activeEntries, []);
+});
+
+test('monitor still replays a missing floor when another active marker survives', () => {
+    const parser = window.YuzukiMemory.MemoryTagParser;
+    storedState = parser.createDefaultState();
+    chat = [
+        assistantMemoryMessage('#角色档案\n[爱丽丝] | 身份: 法师'),
+        assistantMemoryMessage('#角色档案\n[鲍勃] | 身份: 守卫'),
+    ];
+    chat.forEach((message, floor) => {
+        assert.ok(parser.applyMemoryText(message.mes, { floor, dispatch: false }).success);
+    });
+    assert.equal(storedState.records.character_profile.length, 2);
+    monitorHandler();
+    flushTimers();
+    chat.pop();
+    monitorHandler();
+    flushTimers();
+    assert.equal(storedState.records.character_profile.length, 1);
+    assert.equal(storedState.floorLedger.activeEntries.length, 1);
 });
 
 test('bulk deleting every assistant floor clears all realtime rows while user floors remain', () => {

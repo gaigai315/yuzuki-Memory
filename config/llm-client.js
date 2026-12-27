@@ -515,6 +515,20 @@
         return hashOpaqueSession(`${getOpenCodeSessionSalt()}\u0000${sessionIdentity}`);
     }
 
+    function isCommandCodeUrl(apiUrl) {
+        try {
+            const url = new URL(apiUrl);
+            return url.origin === 'https://api.commandcode.ai'
+                && ['/provider/v1', '/provider/v1/chat/completions'].includes(url.pathname.replace(/\/+$/, ''));
+        } catch {
+            return false;
+        }
+    }
+
+    function getCommandCodeSessionId() {
+        return hashOpaqueSession('commandcode:' + getOpenCodeSessionId());
+    }
+
     function resolveUpstreamHeaders(config = {}, options = {}) {
         const headers = { 'Content-Type': 'application/json' };
         const authHeader = createAuthHeader(config.apiKey);
@@ -522,6 +536,9 @@
             setHeader(headers, 'Authorization', authHeader);
         }
         Object.entries(config.customHeaders || {}).forEach(([name, value]) => setHeader(headers, name, value));
+        if (options.includeSession !== false && isCommandCodeUrl(config.apiUrl || config.reverseProxy) && !findHeaderKey(headers, 'CommandCode-Session-Id')) {
+            setHeader(headers, 'CommandCode-Session-Id', getCommandCodeSessionId());
+        }
         if (isOfficialOpenCodeGoUrl(config.apiUrl || config.reverseProxy) && !findHeaderKey(headers, 'x-opencode-session')) {
             setHeader(headers, 'x-opencode-session', getOpenCodeSessionId());
         }
@@ -543,6 +560,12 @@
 
     function resolveTavernCustomHeaderText(config = {}) {
         const source = String(config.customIncludeHeaders || '').trim();
+        if (isCommandCodeUrl(config.reverseProxy)) {
+            if (hasHeaderText(source, 'CommandCode-Session-Id')) return source;
+            const parsed = validateCustomHeaders(source);
+            if (parsed.success) return JSON.stringify({ ...parsed.headers, 'CommandCode-Session-Id': getCommandCodeSessionId() });
+            return [source, 'CommandCode-Session-Id: ' + getCommandCodeSessionId()].filter(Boolean).join('\n');
+        }
         if (!isOfficialOpenCodeGoUrl(config.reverseProxy)) return source;
         if (hasHeaderText(source, 'x-opencode-session')) return source;
         const sessionHeader = `x-opencode-session: ${getOpenCodeSessionId()}`;
@@ -674,7 +697,7 @@
         if (provider === 'claude') source = 'claude';
         if (provider === 'proxy_only' || provider === 'local') source = 'custom';
         const supportsCustomOpenAiProxy = provider !== 'claude' && !shouldUseGeminiNative(config);
-        if (supportsCustomOpenAiProxy && (isOfficialOpenCodeGoUrl(apiUrl)
+        if (supportsCustomOpenAiProxy && (isOfficialOpenCodeGoUrl(apiUrl) || isCommandCodeUrl(apiUrl)
             || Object.keys(config.customHeaders || {}).length
             || Object.keys(config.extraBody || {}).length)) {
             source = 'custom';
@@ -1986,6 +2009,7 @@
         }
         if ((config.provider === 'proxy_only' || config.provider === 'compatible')
             && !isOfficialOpenCodeGoUrl(config.apiUrl)
+            && !isCommandCodeUrl(config.apiUrl)
             && !Object.keys(config.customHeaders || {}).length) {
             const retryUrl = config.apiUrl.includes('/v1') || config.apiUrl.includes('/chat')
                 ? config.apiUrl
@@ -2123,7 +2147,7 @@
                 proxy_password: config.apiKey,
             };
             if (nextSource === 'custom') {
-                payload.custom_include_headers = JSON.stringify(resolveUpstreamHeaders({ ...config, apiUrl: resolvedUrl }));
+                payload.custom_include_headers = JSON.stringify(resolveUpstreamHeaders({ ...config, apiUrl: resolvedUrl }, { includeSession: false }));
             }
             return payload;
         };
@@ -2174,7 +2198,7 @@
 
         try {
             let directUrl = apiUrl;
-            const headers = resolveUpstreamHeaders(config);
+            const headers = resolveUpstreamHeaders(config, { includeSession: false });
             if (isGeminiProvider(provider)) {
                 const geminiBase = apiUrl.replace(/\/models\/?.*$/i, '').replace(/\/+$/, '');
                 directUrl = `${geminiBase}/models`;
