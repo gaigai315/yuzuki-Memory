@@ -231,6 +231,11 @@
         } else if (extensionOnly && store) {
             removeLocalStorage(key);
         }
+        if (key === 'yzm_memory_global_plugin_settings' && window.CustomEvent) {
+            window.dispatchEvent(new window.CustomEvent('yzm-memory-context-updated', {
+                detail: { sessionId: window.YuzukiMemory?.Storage?.getCurrentSessionId?.() }
+            }));
+        }
         return clone(cloned);
     }
 

@@ -773,6 +773,13 @@ test('branch summaries for one character share one injected message across floor
     await memory.VariableInjector.processBody(anchored);
     assert.equal(anchored.messages.filter((message) => message.content.includes('【支线总结：江栖年】')).length, 1);
     assert.equal(state.records.memory_summary.length, 5, 'injection must not rewrite stored records');
+    memory.Storage.getCurrentSessionId = () => 'chat:test';
+    const request = { app: 'wechat', sessionId: 'chat:test', permissions: { appName: 'wechat', allowSummary: true } };
+    assert.match(memory.getPhoneContext(request).summary.join(''), /主线第一段/);
+    assert.equal(memory.getPhoneContext(request).tables.length, 0);
+    assert.equal(memory.getPhoneContext({ ...request, sessionId: 'other' }), null);
+    request.permissions.allowSummary = false;
+    assert.equal(memory.getPhoneContext(request).summary.length, 0);
     state.records.memory_summary.forEach((row, index) => { row.summaryAutoIndex = index; });
     for (const anchor of ['', '{{MEMORY_SUMMARY}}']) {
         const body = { messages: [{ role: 'system', content: anchor }, { role: 'user', content: '继续' }] };

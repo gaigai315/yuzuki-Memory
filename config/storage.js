@@ -1572,7 +1572,7 @@
         };
     }
 
-    function loadState(fallbackState, sessionId = getCurrentSessionId()) {
+    function loadState(fallbackState, sessionId = getCurrentSessionId(), { readOnly = false } = {}) {
         const keys = getStorageKeys(sessionId);
         if (!keys.length) return normalizeState(null, fallbackState);
 
@@ -1596,6 +1596,7 @@
                 ? rebaseSessionFloorScopes(sourceCandidate, sessionId)
                 : sourceCandidate;
             const normalized = normalizeState(sourceState ? stampSession(sourceState, sessionId) : null, fallbackState);
+            if (readOnly) return normalized;
             const storyDirectorEnabledNeedsMigration = !!sourceState
                 && typeof sourceState.storyDirector?.enabled !== 'boolean';
             const storyDirectorLedgerNeedsMigration = !!sourceState
@@ -1711,7 +1712,11 @@
                 })
                 : false;
             const localSaved = tryWritePayloadToLocalStorage([getPrimaryStorageKey(sessionId)].filter(Boolean), payload, sessionId);
-            return sessionId === getCurrentSessionId() ? (metadataSaved || localSaved) : localSaved;
+            const saved = sessionId === getCurrentSessionId() ? (metadataSaved || localSaved) : localSaved;
+            if (saved && !options.fromLoad && sessionId === getCurrentSessionId() && window.CustomEvent) {
+                window.dispatchEvent(new window.CustomEvent('yzm-memory-context-updated', { detail: { sessionId } }));
+            }
+            return saved;
         } catch (error) {
             console.warn('[yuzuki-Memory] Failed to save chat state.', error);
             return false;

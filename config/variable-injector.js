@@ -2027,5 +2027,21 @@
         processBody,
     });
 
+    // Explicit export only. Vector recall belongs to a specific query, never reuse another request's results.
+    YuzukiMemory.getPhoneContext = ({ sessionId, app, permissions = {} } = {}) => {
+        const storage = YuzukiMemory.Storage;
+        const current = () => sessionId && sessionId === storage?.getCurrentSessionId?.() && !storage.isSessionSwitching?.();
+        if (!current() || !app || permissions.appName !== app) return null;
+        const result = { sessionId, summary: [], tables: [], prompts: [], vectors: [] };
+        if (!getPluginSettings().injectMemoryTable) return result;
+        const state = storage.loadState(createDefaultState(), sessionId, { readOnly: true });
+        if (!state || !current()) return null;
+        const texts = list => list.map(item => item.content).filter(text => typeof text === 'string' && text.trim());
+        if (permissions.allowSummary === true) result.summary = texts(buildSummaryMessages(state));
+        if (permissions.allowTable === true) result.tables = texts(buildTableMessages(state));
+        if (permissions.allowPrompt === true) result.prompts = [buildMemoryPromptText(state)].filter(Boolean);
+        return current() ? result : null;
+    };
+
     registerSillyTavernMacros();
 })();
