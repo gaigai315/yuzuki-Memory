@@ -358,6 +358,23 @@ test('alias matcher normalizes full-width separators for newly stored primary ke
     );
 });
 
+test('personality opt-out follows a profile alias and allows other fields and characters', () => {
+    const parser = window.YuzukiMemory.MemoryTagParser;
+    const state = parser.createDefaultState();
+    const profile = seedRecord(state, 'character_profile', { 角色名: '许清让|清让' });
+    profile.skipPersonality = true;
+    const rows = parser.extractMemoryRows('<Memory><!--\n#角色档案\n[清让] | 性格: 冷静 | 身份: 学生\n[小月] | 性格: 活泼\n--></Memory>');
+    assert.equal(parser.applyRowsToState(state, rows), 2);
+    assert.equal(profile.values.性格, '');
+    assert.equal(profile.values.身份, '学生');
+    assert.equal(state.records.character_profile[1].values.性格, '活泼');
+    const onlyPersonality = parser.extractMemoryRows('<Memory><!--\n#角色档案\n[清让] | 性格: 沉稳\n--></Memory>');
+    assert.equal(parser.applyRowsToState(state, onlyPersonality), 0);
+    delete profile.skipPersonality;
+    assert.equal(parser.applyRowsToState(state, onlyPersonality), 1);
+    assert.equal(profile.values.性格, '沉稳');
+});
+
 test('character profile aliases update one record and preserve the composite primary key', () => {
     const parser = window.YuzukiMemory.MemoryTagParser;
     const state = parser.createDefaultState();

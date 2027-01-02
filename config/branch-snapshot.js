@@ -17,6 +17,7 @@
         'itemTrackingVectorSynced',
         'worldSettingVectorSynced',
         'deletedTodoIdentities',
+        'skipPersonality',
         'deletedPlotItemIdentities',
     ]);
     const snapshotsBySession = {};
@@ -560,6 +561,7 @@
         });
         if (table?.id === 'character_profile') {
             YuzukiMemory.TodoManager?.applyDeletedTodoPolicy?.(restoredRecord);
+            if (restoredRecord.skipPersonality && restoredRecord.values) restoredRecord.values.性格 = '';
         }
         if (table?.id === 'plot_summary') {
             overlayCurrentPlotItems(currentRecord, restoredRecord);

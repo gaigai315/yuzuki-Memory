@@ -10006,6 +10006,26 @@
     color: var(--yzm-title);
 }
 
+#yzm-memory-root .yzm-record-field-label .yzm-personality-toggle {
+    display: inline-grid;
+    place-items: center;
+    margin-inline-start: 2px;
+    vertical-align: middle;
+    width: 30px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--yzm-icon);
+    font-size: 15px;
+    cursor: pointer;
+}
+
+#yzm-memory-root .yzm-record-field-label .yzm-personality-toggle[aria-pressed="true"] {
+    color: var(--yzm-selected-color);
+}
+
 #yzm-memory-root .yzm-record-field-heading {
     display: flex;
     align-items: center;
