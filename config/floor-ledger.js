@@ -21,6 +21,7 @@
         'itemTrackingVectorSynced',
         'worldSettingVectorSynced',
         'deletedTodoIdentities',
+        'skipPersonality',
         'deletedPlotItemIdentities',
     ]);
     let bound = false;
@@ -1025,6 +1026,7 @@
     }
 
     function isEmptyReplayRecord(record, table) {
+        if (table?.id === 'character_profile' && record?.skipPersonality) return false;
         const values = record?.values && typeof record.values === 'object' ? record.values : {};
         if (table?.id === PLOT_TABLE_ID) {
             return !hasPersistentRecordTombstone(record)
@@ -1191,7 +1193,10 @@
                 }
             }
             if (table.id === 'character_profile') {
-                rebuiltList.forEach((record) => YuzukiMemory.TodoManager?.applyDeletedTodoPolicy?.(record));
+                rebuiltList.forEach((record) => {
+                    YuzukiMemory.TodoManager?.applyDeletedTodoPolicy?.(record);
+                    if (record.skipPersonality && record.values) record.values.性格 = '';
+                });
             }
             if (table.id === PLOT_TABLE_ID) {
                 rebuiltList.forEach((record) => YuzukiMemory.BranchSnapshot?.applyDeletedPlotPolicy?.(record));

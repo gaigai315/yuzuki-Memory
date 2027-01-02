@@ -4501,16 +4501,10 @@
         return TABLE_ICONS.find((icon) => icon.id === table.icon) || TABLE_ICONS[0];
     }
 
-    function getCustomTableIconChoices(currentIconId = '') {
-        const current = String(currentIconId || '');
-        const customChoices = TABLE_ICONS.filter((icon) => CUSTOM_TABLE_ICON_IDS.has(icon.id));
-        if (current && !customChoices.some((icon) => icon.id === current)) {
-            const currentMeta = TABLE_ICONS.find((icon) => icon.id === current);
-            if (currentMeta) {
-                return [currentMeta, ...customChoices];
-            }
-        }
-        return customChoices.length ? customChoices : TABLE_ICONS;
+    function getCustomTableIconChoices(table) {
+        const originalIcon = DEFAULT_TABLES.find((entry) => entry.id === table?.id)?.icon;
+        const ids = new Set([originalIcon, table?.icon, ...CUSTOM_TABLE_ICON_IDS]);
+        return [...ids].map((id) => TABLE_ICONS.find((icon) => icon.id === id)).filter(Boolean);
     }
 
     function getDefaultCustomTableIconId() {
@@ -7455,9 +7449,14 @@
         target.values[primary] = YuzukiMemory.CharacterNameMatcher?.mergeNames
             ? YuzukiMemory.CharacterNameMatcher.mergeNames(target.values[primary], entityName)
             : entityName;
+        if (table.id === 'character_profile' && (record.skipPersonality || target.skipPersonality)) {
+            target.skipPersonality = true;
+            target.values.性格 = '';
+        }
         (table.columns || []).forEach((column) => {
             const name = cleanColumnName(column);
             if (name === primary) return;
+            if (table.id === 'character_profile' && target.skipPersonality && name === '性格') return;
             const nextValue = String(record.values?.[name] || '').trim();
             if (!nextValue) return;
             const currentValue = String(target.values?.[name] || '').trim();
@@ -16377,7 +16376,7 @@
 
         const iconPicker = document.createElement('div');
         iconPicker.className = 'yzm-icon-picker';
-        getCustomTableIconChoices(table.icon).forEach((iconMeta) => {
+        getCustomTableIconChoices(table).forEach((iconMeta) => {
             const iconButton = createButton('', table.icon === iconMeta.id ? 'yzm-icon-choice yzm-icon-choice-active' : 'yzm-icon-choice');
             iconButton.dataset.yzmIconId = iconMeta.id;
             iconButton.title = iconMeta.label;
@@ -16632,7 +16631,9 @@
             return;
         }
 
-        const records = getRecords(table.id);
+        const records = isTableAutoVectorizeEnabled(table.id)
+            ? getPrimaryDisplayRecords(table.id)
+            : getRecords(table.id);
         if (!records.length) {
             const empty = document.createElement('div');
             empty.className = 'yzm-organizer-empty';
@@ -16963,8 +16964,13 @@
         updateRecordOrganizerSelection(dialog);
 
         const closeModal = () => removePluginElement(overlay);
-        const rerenderOrganizer = () => {
+        const rerenderOrganizer = (selectedIds = null) => {
             renderRecordOrganizerList(list, table);
+            if (selectedIds?.size) {
+                list.querySelectorAll('.yzm-organizer-row').forEach((row) => {
+                    row.querySelector('.yzm-organizer-check').checked = selectedIds.has(row.dataset.yzmOrganizerRecordId);
+                });
+            }
             updateRecordOrganizerSelection(dialog);
             updateHint();
         };
@@ -17153,6 +17159,7 @@
                     rerenderOrganizer();
                     return;
                 }
+                const selectedIds = new Set(getSelectedOrganizerRecordIds(dialog));
                 record.autoVectorResident = target.checked === true;
                 if (record.autoVectorResident) {
                     record[vectorConfig.syncFlag] = false;
@@ -17161,7 +17168,7 @@
                 if (refreshAfterRecordOrganizerChange(root, table)) {
                     scheduleManagedVectorTableSync(table.id, { force: true, delay: 0 });
                 }
-                rerenderOrganizer();
+                rerenderOrganizer(selectedIds);
                 return;
             }
             if (target?.classList.contains('yzm-organizer-select-all')) {
@@ -17462,7 +17469,8 @@
 
     function createRecordInput(label, value = '', multiline = false, options = {}) {
         const hasMobileExpand = multiline && options.mobileExpand === true;
-        const field = document.createElement(hasMobileExpand ? 'div' : 'label');
+        const hasPersonalityToggle = typeof options.skipPersonality === 'boolean';
+        const field = document.createElement(hasMobileExpand || hasPersonalityToggle ? 'div' : 'label');
         field.className = multiline ? 'yzm-record-field yzm-record-field-wide' : 'yzm-record-field';
 
         const text = document.createElement('span');
@@ -17478,7 +17486,26 @@
         input.setAttribute('aria-label', label);
         preparePluginTextControl(input);
 
-        if (hasMobileExpand) {
+        if (hasPersonalityToggle) {
+            const toggle = createButton('', 'yzm-personality-toggle');
+            toggle.setAttribute('aria-label', '允许填写此角色的性格');
+            const heart = createIconNode('fa-solid fa-heart');
+            toggle.appendChild(heart);
+            let draft = input.value;
+            const update = (skip) => {
+                if (skip) draft = input.value;
+                input.disabled = skip;
+                input.value = skip ? '' : draft;
+                input.placeholder = skip ? (draft ? '保存后清空，停止填写' : '已留空，停止填写') : '';
+                toggle.setAttribute('aria-pressed', String(!skip));
+                toggle.title = skip ? '点击恢复填写性格' : '点击留空性格，保存后清空并停止填写';
+                heart.className = skip ? 'fa-regular fa-heart' : 'fa-solid fa-heart';
+            };
+            toggle.onclick = () => update(!input.disabled);
+            update(options.skipPersonality);
+            text.appendChild(toggle);
+            field.append(text, input);
+        } else if (hasMobileExpand) {
             const heading = document.createElement('div');
             heading.className = 'yzm-record-field-heading';
             const expand = createIconButton('展开编辑', 'fa-solid fa-up-right-and-down-left-from-center', 'yzm-record-expand-button');
@@ -18143,6 +18170,9 @@
                 const options = isAliasAwareTable(table) && name === primary
                     ? { placeholder: getAliasPrimaryPlaceholder(table) }
                     : {};
+                if (table.id === 'character_profile' && name === '性格' && name !== primary) {
+                    options.skipPersonality = !!record.skipPersonality;
+                }
                 fields.appendChild(createRecordInput(name, getRecordValue(record, name), isRecordEditorMultilineField(table, name), options));
             });
         }
@@ -18256,6 +18286,13 @@
                 return;
             }
 
+            const toggle = fields.querySelector('.yzm-personality-toggle');
+            if (toggle?.getAttribute('aria-pressed') === 'false') {
+                record.skipPersonality = true;
+                values.性格 = '';
+            } else if (toggle) {
+                delete record.skipPersonality;
+            }
             const recordColumns = isMemorySummaryRecord
                 ? ensureMemorySummaryColumns(table.columns || [], isBranchSummaryRecord ? 'branch' : 'main')
                 : (table.columns || []);

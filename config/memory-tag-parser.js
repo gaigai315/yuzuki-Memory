@@ -535,6 +535,10 @@
         mergedValues[primaryName] = matcher.formatNames?.(incomingPrimaryValue) || String(incomingPrimaryValue || '').trim();
 
         const record = createRecord(table, mergedValues);
+        if (table.id === 'character_profile' && sourceRecords.some(source => source.skipPersonality)) {
+            record.skipPersonality = true;
+            record.values.性格 = '';
+        }
         if (deletedTodoIdentities.length) {
             YuzukiMemory.TodoManager?.setDeletedTodoIdentities?.(record, deletedTodoIdentities);
         }
@@ -849,7 +853,7 @@
         const rowValues = YuzukiMemory.CharacterStatus?.filterAiUpdateValues?.(table, row.values || {})
             || row.values
             || {};
-        const validUpdates = Object.entries(rowValues)
+        let validUpdates = Object.entries(rowValues)
             .map(([field, value]) => {
                 const column = findColumn(table, field);
                 if (!column) return null;
@@ -871,6 +875,10 @@
         let record = mergeResult?.record || (primaryKeyMatcher?.findMatchingRecord
             ? primaryKeyMatcher.findMatchingRecord(records, primaryName, primaryValue)
             : records.find((entry) => String(entry?.values?.[primaryName] || '').trim() === primaryValue));
+        if (table.id === 'character_profile' && record?.skipPersonality) {
+            validUpdates = validUpdates.filter(({ column }) => cleanColumnName(column) !== '性格');
+            if (!validUpdates.length) return mergedForOptimize;
+        }
         if (!record) {
             const storedPrimaryValue = primaryKeyMatcher?.formatNames
                 ? primaryKeyMatcher.formatNames(primaryValue)

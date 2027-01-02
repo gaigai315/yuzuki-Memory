@@ -1850,6 +1850,7 @@
             (table.columns || []).forEach((column) => {
                 const name = cleanColumnName(column);
                 if (name === primary) return;
+                if (table.id === 'character_profile' && record.skipPersonality && name === '性格') return;
                 const nextValue = String(normalizedValues[name] || '').trim();
                 if (!nextValue) return;
                 const currentValue = String(record.values[name] || '').trim();
